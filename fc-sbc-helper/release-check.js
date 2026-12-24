@@ -35,9 +35,32 @@ function create(api,request,now=Date.now){
 }
 if(typeof module!=='undefined'){module.exports={create,newer};return;}
 const check=create(chrome,(...args)=>fetch(...args));
+const managed=chrome.runtime.getManifest?.().permissions?.includes('nativeMessaging');
+if(managed){
+ let updating=false;
+ async function update(){
+  if(updating)return;
+  updating=true;
+  try{
+   const tabs=await chrome.tabs.query({url:'https://www.ea.com/ea-sports-fc/ultimate-team/web-app/*'});
+   if(tabs.length)return;
+   const result=await chrome.runtime.sendNativeMessage('com.fcsbchelper.updater','update');
+   if(!valid(result?.version))throw Error();
+   await chrome.storage.local.set({windowsUpdateError:false});
+   if(newer(result.version,chrome.runtime.getManifest().version))chrome.runtime.reload();
+  }catch{await chrome.storage.local.set({windowsUpdateError:true});}
+  finally{updating=false;}
+ }
+ function schedule(){chrome.alarms.create('fc-helper-update',{delayInMinutes:1,periodInMinutes:30});}
+ chrome.runtime.onInstalled.addListener(schedule);
+ chrome.runtime.onStartup.addListener(schedule);
+ chrome.alarms.onAlarm.addListener(a=>{if(a.name==='fc-helper-update')update();});
+ chrome.tabs.onRemoved.addListener(()=>chrome.alarms.create('fc-helper-idle',{delayInMinutes:1}));
+ chrome.alarms.onAlarm.addListener(a=>{if(a.name==='fc-helper-idle')check(false).then(r=>{if(r.available)update();}).catch(()=>{});});
+}
 chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
  if(msg?.type!=='fc-sbc-release'||sender.id!==chrome.runtime.id)return false;
- check(msg.force===true).then(reply,()=>reply({failed:true}));
+ check(msg.force===true).then(async r=>{if(managed){const saved=await chrome.storage.local.get('windowsUpdateError');r.managed=!saved.windowsUpdateError;if(r.available&&msg.force)chrome.alarms.create('fc-helper-idle',{delayInMinutes:1});}reply(r);},()=>reply({failed:true}));
  return true;
 });
 })();

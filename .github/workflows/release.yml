@@ -11,13 +11,17 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish:
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - name: Build Windows installer
+        shell: pwsh
+        run: ./windows/build.ps1
       - name: Verify and publish
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -28,6 +32,6 @@ jobs:
             echo "Already published $tag"
             exit 0
           fi
-          zip -q -r FC-SBC-Helper.zip fc-sbc-helper KURULUM.txt
-          unzip -tq FC-SBC-Helper.zip
-          gh release create "$tag" FC-SBC-Helper.zip --target "$GITHUB_SHA" --title "FC SBC Helper $version" --notes "Kurulum için FC-SBC-Helper.zip dosyasını indirip içindeki KURULUM.txt dosyasını okuyun. EA oyun içi otomasyonu yasaklar. Kullanım hesap kısıtlamasına yol açabilir." --latest
+          7z a -tzip FC-SBC-Helper.zip fc-sbc-helper KURULUM.txt
+          7z t FC-SBC-Helper.zip
+          gh release create "$tag" FC-SBC-Helper.zip windows/FC-Helper-Setup.exe --target "$GITHUB_SHA" --title "FC SBC Helper $version" --notes "Windows otomatik güncelleme için FC-Helper-Setup.exe, elle kurulum için FC-SBC-Helper.zip seçin. Kurulum yönergeleri depoda. EA oyun içi otomasyonu yasaklar. Kullanım hesap kısıtlamasına yol açabilir." --latest

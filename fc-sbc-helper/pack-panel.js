@@ -2,9 +2,9 @@
  const pane=document.getElementById('fc-sbc-helper-panel')?.shadowRoot?.querySelector('#helperMainPane');
  if(!pane)return;
  const box=document.createElement('details');
- box.innerHTML='<summary><b>Otomatik paket aç</b></summary><p>Mağaza → Paketlerim ekranını aç. Sadece mevcut paketlerin açılır. Satın alma veya hızlı satış yapılmaz.</p><button>Listeyi yenile</button><label>Paket türü<select disabled></select></label><label>Adet<input type="number" min="1" value="1" step="1"></label><label><input type="checkbox" checked>EA paket açılışını göster</label><p>Oyuncular ve taşınabilir diğer öğeler kulübe, uygun takas edilemeyen oyuncu kopyaları KKG deposuna, takas edilebilen kopyalar transfer listesine gider. Açılan paket geri alınamaz.</p><button disabled>Aç ve yerleştir</button><button disabled>Durdur</button><p role="status"></p><ol style="max-height:145px;overflow:auto;padding-left:24px"></ol>';
+ box.innerHTML='<summary><b>Otomatik paket aç</b></summary><p>Mağaza → Paketlerim ekranını aç. Sadece mevcut paketlerin açılır. Satın alma veya hızlı satış yapılmaz.</p><button>Listeyi yenile</button><label>Paket türü<select disabled></select></label><label>Adet<input type="number" min="1" value="1" step="1"></label><label><input type="checkbox" checked>EA paket açılışını göster</label><p>Oyuncular ve taşınabilir diğer öğeler kulübe, uygun takas edilemeyen oyuncu kopyaları KKG deposuna, takas edilebilen kopyalar transfer listesine gider. Açılan paket geri alınamaz.</p><button disabled>Aç ve yerleştir</button><button disabled>Durdur</button><button id="packAll" style="display:block;width:98%;border:1px solid #54ebcb;background:#153b46">Tüm paketlerimi aç</button><p role="status"></p><ol style="max-height:145px;overflow:auto;padding-left:24px"></ol>';
  box.id='packPanel';pane.append(box);
- const [refresh,start,stop]=box.querySelectorAll('button'),select=box.querySelector('select'),animate=box.querySelector('[type=checkbox]'),count=box.querySelector('input'),status=box.querySelector('p[role]'),log=box.querySelector('ol');
+ const [refresh,start,stop,all]=box.querySelectorAll('button'),select=box.querySelector('select'),animate=box.querySelector('[type=checkbox]'),count=box.querySelector('input'),status=box.querySelector('p[role]'),log=box.querySelector('ol');
  let running=false,halt=false;
  const reopen=document.createElement('button');
  reopen.textContent='Son paket özetini göster';reopen.hidden=true;box.append(reopen);
@@ -37,7 +37,7 @@
   dialog.querySelector('button').onclick=()=>dialog.close();
   const nav=dialog.querySelector('nav'),body=dialog.querySelector('tbody');
   const labels={ALL:'Tümü',CLUB:'Kulüp',STORAGE:'KKG deposu',TRANSFER:'Transfer listesi',PENDING:'Atanmamış',UNKNOWN:'Doğrulanamadı',OTHER:'Diğer öğeler'};
-  const ordered=[...cards].sort((a,b)=>(b.rating||0)-(a.rating||0)||a.pack-b.pack);
+  const ordered=[...cards].sort((a,b)=>(b.rating||0)-(a.rating||0)||a.order-b.order);
   for(const [key,label] of Object.entries(labels)){
    const rows=ordered.filter(c=>key==='ALL'||c.destination===key||(key==='OTHER'&&c.other));
    if(!rows.length)continue;
@@ -62,7 +62,7 @@
   try{return await chrome.runtime.sendMessage({type:'fc-sbc-ea-pack-'+action,request:{id,animate:animate.checked,refresh:update}})||{status:'unknown'};}catch{return {status:'unknown'};}
  }
  function lock(value){
-  running=value;refresh.disabled=animate.disabled=count.disabled=value;select.disabled=start.disabled=value||!select.options.length;
+  running=value;all.disabled=refresh.disabled=animate.disabled=count.disabled=value;select.disabled=start.disabled=value||!select.options.length;
  }
  select.onchange=()=>{count.max=select.selectedOptions[0]?.dataset.count||1;count.value=1;};
  refresh.onclick=async()=>{
@@ -85,21 +85,41 @@
  start.onclick=async()=>{
   if(running||!select.value)return;
   if(!count.checkValidity()||!Number.isSafeInteger(count.valueAsNumber)){count.reportValidity();return;}
-  const total=count.valueAsNumber,id=select.value;
-  if(!confirm(select.selectedOptions[0].text+'\nAçılacak adet '+total+'. Kopyalar takas durumuna göre KKG deposuna veya transfer listesine taşınacak. Paket açma geri alınamaz. Devam edilsin mi?'))return;
-  const cards=[],packName=select.selectedOptions[0].text.replace(/ × \d+$/,'');
+  await runPacks([{id:select.value,count:count.valueAsNumber,name:select.selectedOptions[0].text.replace(/ × \d+$/,'')}],false);
+ };
+ all.onclick=async()=>{
+  if(running)return;
+  lock(true);status.textContent='Tüm paketler sayılıyor…';
+  const snapshot=await send('list');
+  populate(snapshot);lock(false);
+  if(snapshot.status!=='ready'||!snapshot.packs?.length){
+   status.textContent=messages[snapshot.status]||(snapshot.status==='ready'?'Açılabilir paket bulunamadı.':messages.unknown);
+   return;
+  }
+  await runPacks(snapshot.packs,true);
+ };
+ async function runPacks(groups,bulk){
+  const total=groups.reduce((sum,g)=>sum+g.count,0);
+  const cards=[],packName=bulk?'Tüm paketlerim':groups[0].name;
+  const prompt=bulk?'Tüm paketlerim · '+groups.length+' tür. Seçim paketleri hariç.':packName;
+  if(!confirm(prompt+'\nAçılacak adet '+total+'. Kopyalar takas durumuna göre taşınacak. Paket açma geri alınamaz. Devam edilsin mi?')){
+   status.textContent='İptal edildi. Paket açılmadı.';return;
+  }
+  let index=0,remaining=groups[0].count;
   halt=false;lock(true);stop.disabled=false;reopen.disabled=true;log.replaceChildren();log.hidden=animate.checked;
   let opened=0,reason='';
   const totals={CLUB:0,STORAGE:0,TRANSFER:0};
   const progress=()=>opened+' / '+total+' açıldı · Kulüp '+totals.CLUB+' · KKG deposu '+totals.STORAGE+' · Transfer listesi '+totals.TRANSFER+'. ';
   try{
    while(opened<total&&!halt){
-    status.textContent=(opened+1)+' / '+total+' · Paket kontrol ediliyor ve açılıyor…';
+    const {id,name}=groups[index];
+    status.textContent=(opened+1)+' / '+total+' · '+name+' açılıyor…';
     const result=await send('open',id);
     if(result.opened){
-     opened++;for(const k of Object.keys(totals))totals[k]+=result.moved?.[k]||0;
-     for(const other of result.others||[])cards.push({...other,other:true,pack:opened});
-     for(const player of result.players||[])cards.push({...player,pack:opened});
+     opened++;if(--remaining===0&&opened<total)remaining=groups[++index].count;
+     for(const k of Object.keys(totals))totals[k]+=result.moved?.[k]||0;
+     for(const other of result.others||[])cards.push({...other,other:true,pack:bulk?opened+' · '+name:opened,order:opened});
+     for(const player of result.players||[])cards.push({...player,pack:bulk?opened+' · '+name:opened,order:opened});
      if(!animate.checked){const row=document.createElement('li');
      row.textContent=result.names?.filter(Boolean).join(' · ')||'Paket açıldı';
      log.append(row);log.scrollTop=log.scrollHeight;}

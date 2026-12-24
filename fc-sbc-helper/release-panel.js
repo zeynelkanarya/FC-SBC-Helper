@@ -27,7 +27,8 @@ async function check(force=false){
    if(new URL(result.download).origin!=='https://github.com')throw Error();
    link.href=result.download;
    message.textContent='Yeni sürüm var · '+result.latest+' (yüklü '+result.current+'). ZIP’i aynı klasöre çıkarıp Chrome’da uzantıyı yeniden yükle.';
-   box.append(link);
+   if(result.managed)message.textContent='Yeni sürüm var · '+result.latest+'. Chrome açıkken EA Web App sekmelerini kapat. Windows güncelleyicisi otomatik yükleyecek.';
+   else box.append(link);
   }else message.textContent='Sürümün güncel · '+result.current;
  }catch{link.remove();box.hidden=!popup;if(popup)message.textContent='GitHub kontrol edilemedi. Biraz sonra tekrar dene.';}
  finally{button.disabled=false;busy=false;}
