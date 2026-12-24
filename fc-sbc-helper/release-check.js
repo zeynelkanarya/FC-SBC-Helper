@@ -1,5 +1,5 @@
 (()=>{
-const endpoint='https://api.github.com/repos/zeynelkanarya/FC-SBC-Helper/releases/latest';
+const endpoint='https://api.github.com/repositories/1510500276/releases/latest';
 const valid=v=>typeof v==='string'&&/^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(v);
 function newer(a,b){
  if(!valid(a)||!valid(b))return false;
@@ -11,21 +11,25 @@ function create(api,request,now=Date.now){
  let active;
  async function check(force){
   const current=api.runtime.getManifest().version;
-  const {releaseCheck={}}=await api.storage.local.get('releaseCheck');
+  const {releaseCheckById={}}=await api.storage.local.get('releaseCheckById');
+  const releaseCheck=releaseCheckById;
   const age=now()-releaseCheck.time;
-  let latest=releaseCheck.latest,failed=releaseCheck.failed;
-  if(!(age>=0&&age<(force?15000:failed?300000:1800000))){
+  let download=releaseCheck.download,latest=releaseCheck.latest,failed=releaseCheck.failed;
+  if(force||!(age>=0&&age<(failed?300000:1800000))){
    try{
     const r=await request(endpoint,{credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});
     if(!r.ok)throw Error();
     const data=await r.json(),version=data.tag_name?.replace(/^v/,'');
     if(data.draft||data.prerelease||!valid(version)||!data.assets?.some(a=>a.name==='FC-SBC-Helper.zip'&&a.state==='uploaded'&&a.size>0))throw Error();
-    latest=version;failed=false;
+    const asset=data.assets.find(a=>a.name==='FC-SBC-Helper.zip');
+    const url=asset.browser_download_url;
+    if(typeof url!=='string'||!/^https:\/\/github\.com\/[a-zA-Z0-9-]+\/[a-zA-Z0-9_.-]+\/releases\/download\/v?\d+\.\d+\.\d+\/FC-SBC-Helper\.zip$/.test(url)||!url.endsWith('/download/'+data.tag_name+'/FC-SBC-Helper.zip'))throw Error();
+    download=url;latest=version;failed=false;
    }catch{failed=true;}
-   await api.storage.local.set({releaseCheck:{latest:latest||null,time:now(),failed}});
+   await api.storage.local.set({releaseCheckById:{download:download||null,latest:latest||null,time:now(),failed}});
   }
-  const available=newer(latest,current);
-  return {current,latest,available,failed:!!failed};
+  const available=!failed&&newer(latest,current);
+  return {current,latest,download:available?download:null,available,failed:!!failed};
  }
  return force=>active??=check(force).finally(()=>{active=null;});
 }

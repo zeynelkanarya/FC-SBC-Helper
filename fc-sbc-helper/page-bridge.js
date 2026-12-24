@@ -2,7 +2,7 @@
 (()=>{
  if(globalThis.__FCSBCPageBridge)return;globalThis.__FCSBCPageBridge=true;
  const core=globalThis.FCSBCBridgeCore,pages=[];let sequence=0;
- const diagnostics={version:'0.26.10',loaded:true,requests:0,clubRequests:0,parsedPages:0,parseFailures:0,detectedGames:[],paths:[],clubMethods:[],modelSources:[],publishedPages:0,publishFailures:0};
+ const diagnostics={version:'0.26.11',loaded:true,requests:0,clubRequests:0,parsedPages:0,parseFailures:0,detectedGames:[],paths:[],clubMethods:[],modelSources:[],publishedPages:0,publishFailures:0};
  const sendDiagnostics=()=>window.postMessage({channel:'fc-sbc-club-v1',type:'diagnostics',diagnostics},location.origin);
  function observeURL(method,value){try{
   const u=new URL(String(value),location.href);if(u.protocol!=='https:'||!(u.hostname==='ea.com'||u.hostname.endsWith('.ea.com')))return;

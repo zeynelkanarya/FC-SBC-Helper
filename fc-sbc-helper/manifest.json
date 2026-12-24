@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "FC SBC Helper",
-  "version": "0.26.10",
+  "version": "0.26.11",
   "description": "FC Web App’te KKG kadrolarını planla, kartlarını koru, maliyeti karşılaştır ve seçtiğin işlemleri otomatikleştir.",
   "permissions": [
     "scripting",
