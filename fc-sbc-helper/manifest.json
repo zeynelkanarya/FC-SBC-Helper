@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "FC SBC Helper",
-  "version": "0.26.8",
+  "version": "0.26.9",
   "description": "FC Web App’te KKG kadrolarını planla, kartlarını koru, maliyeti karşılaştır ve seçtiğin işlemleri otomatikleştir.",
   "permissions": [
     "scripting",
@@ -74,7 +74,7 @@
         "repeat-runner.js",
         "repeat-panel.js",
         "compact-panel.js",
-        "pack-panel.js",
+        "pack-panel.js", "release-panel.js",
         "price-overlay.js",
         "sale-panel.js"
       ],

@@ -1,0 +1,39 @@
+(()=>{
+const endpoint='https://api.github.com/repos/zyyasamis-cmd/FC-SBC-Helper/releases/latest';
+const valid=v=>typeof v==='string'&&/^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(v);
+function newer(a,b){
+ if(!valid(a)||!valid(b))return false;
+ const x=a.split('.').map(Number),y=b.split('.').map(Number);
+ for(let i=0;i<3;i++)if(x[i]!==y[i])return x[i]>y[i];
+ return false;
+}
+function create(api,request,now=Date.now){
+ let active;
+ async function check(force){
+  const current=api.runtime.getManifest().version;
+  const {releaseCheck={}}=await api.storage.local.get('releaseCheck');
+  const age=now()-releaseCheck.time;
+  let latest=releaseCheck.latest,failed=releaseCheck.failed;
+  if(!(age>=0&&age<(force?15000:failed?300000:1800000))){
+   try{
+    const r=await request(endpoint,{credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});
+    if(!r.ok)throw Error();
+    const data=await r.json(),version=data.tag_name?.replace(/^v/,'');
+    if(data.draft||data.prerelease||!valid(version)||!data.assets?.some(a=>a.name==='FC-SBC-Helper.zip'&&a.state==='uploaded'&&a.size>0))throw Error();
+    latest=version;failed=false;
+   }catch{failed=true;}
+   await api.storage.local.set({releaseCheck:{latest:latest||null,time:now(),failed}});
+  }
+  const available=newer(latest,current);
+  return {current,latest,available,failed:!!failed};
+ }
+ return force=>active??=check(force).finally(()=>{active=null;});
+}
+if(typeof module!=='undefined'){module.exports={create,newer};return;}
+const check=create(chrome,(...args)=>fetch(...args));
+chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
+ if(msg?.type!=='fc-sbc-release'||sender.id!==chrome.runtime.id)return false;
+ check(msg.force===true).then(reply,()=>reply({failed:true}));
+ return true;
+});
+})();

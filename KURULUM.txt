@@ -1,4 +1,4 @@
-FC SBC Helper 0.26.8 | Bilgisayarda Chrome kurulumu
+FC SBC Helper 0.26.9 | Bilgisayarda Chrome kurulumu
 
 EA, oyun içi otomasyonu yasaklıyor. Hesap veya transfer pazarı erişimin kısıtlanabilir.
 https://help.ea.com/en/articles/ea-sports-fc/fc-rules/
@@ -18,3 +18,5 @@ Kaldırmak için chrome://extensions sayfasında FC SBC Helper kartındaki Kald�
 
 
 
+
+Güncellemeler için GitHub API üzerinden herkese açık sürüm bilgisi kontrol edilir. Yeni sürüm varsa paneldeki bağlantıya tıkla. ZIP dosyası otomatik kurulmaz.

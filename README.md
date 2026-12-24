@@ -13,6 +13,8 @@ FC Web App için bağımsız Türkçe KKG yardımcısı. Kadro maliyetini hesapl
 
 ## Güncelleme
 
+0.26.9 ve sonraki sürümler, EA ekranını açınca ve sekme görünürken 30 dakikada bir GitHub üzerinden yeni sürüm kontrolü yapar. Uzantı menüsünden elle de kontrol edebilirsin. Bu sorguya oyun veya hesap verisi eklenmez. GitHub bağlantı bilgilerini görebilir.
+
 Yukarıdaki bağlantı son yayımlanan sürüme gider. Yeni paketi aynı klasöre çıkarıp Chrome uzantılar sayfasından eklentiyi yeniden yükle. EA sekmesini yenile. GitHub sürümleri bilgisayarına kendiliğinden kurulmaz.
 
 ## Yeni sürüm yayımlama
