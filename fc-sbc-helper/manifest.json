@@ -1,0 +1,114 @@
+{
+  "manifest_version": 3,
+  "name": "FC SBC Helper",
+  "version": "0.26.8",
+  "description": "FC Web App’te KKG kadrolarını planla, kartlarını koru, maliyeti karşılaştır ve seçtiğin işlemleri otomatikleştir.",
+  "permissions": [
+    "scripting",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://www.ea.com/ea-sports-fc/ultimate-team/web-app/*",
+    "https://www.futbin.com/*",
+    "https://futbin.com/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icon16.png",
+      "32": "icon32.png",
+      "48": "icon48.png",
+      "128": "icon128.png"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.ea.com/ea-sports-fc/ultimate-team/web-app/*"
+      ],
+      "js": [
+        "bridge-core.js",
+        "model-reader.js",
+        "page-bridge.js",
+        "price-rows.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://www.ea.com/ea-sports-fc/ultimate-team/web-app/*"
+      ],
+      "js": [
+        "bridge-core.js",
+        "wire-card.js",
+        "bridge-client.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://www.ea.com/ea-sports-fc/ultimate-team/web-app/*"
+      ],
+      "js": [
+        "runtime-health.js",
+        "rules.js",
+        "catalog.js",
+        "card-reader.js",
+        "inventory-core.js",
+        "pagination.js",
+        "solver.js",
+        "identity-hint.js",
+        "provider-core.js",
+        "planner.js",
+        "challenge-context.js",
+        "provider-service.js",
+        "content.js",
+        "inventory.js",
+        "provider-panel.js",
+        "execution-panel.js",
+        "club-policy.js",
+        "club-policy-panel.js",
+        "batch-planner.js",
+        "batch-panel.js",
+        "repeat-runner.js",
+        "repeat-panel.js",
+        "compact-panel.js",
+        "pack-panel.js",
+        "price-overlay.js",
+        "sale-panel.js"
+      ],
+      "run_at": "document_idle",
+      "css": [
+        "price-overlay.css"
+      ]
+    },
+    {
+      "matches": [
+        "https://www.futbin.com/27/squad/*",
+        "https://futbin.com/27/squad/*"
+      ],
+      "js": [
+        "runtime-health.js",
+        "catalog.js",
+        "identity-hint.js",
+        "provider-core.js",
+        "provider-service.js",
+        "futbin-data.js",
+        "futbin-state.js",
+        "futbin-reader.js",
+        "futbin-panel.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "background": {
+    "service_worker": "background-entry.js"
+  },
+  "icons": {
+    "16": "icon16.png",
+    "32": "icon32.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  }
+}

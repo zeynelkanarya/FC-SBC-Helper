@@ -1,0 +1,14 @@
+.fc-sbc-price-host{position:relative;isolation:isolate}
+.fc-sbc-futbin-label{position:absolute;z-index:25;box-sizing:border-box;display:inline-flex;gap:4px;align-items:center;white-space:nowrap;color:#fff;font:600 13px/1.2 system-ui;pointer-events:none;font-variant-numeric:tabular-nums}
+.fc-sbc-futbin-label .fc-coin{color:#dfbe53;font-size:12px}
+.fc-sbc-futbin-label.fc-row{right:30px;top:8px;max-width:55%;overflow:hidden;text-overflow:ellipsis;pointer-events:auto}
+.fc-sbc-futbin-label.fc-card{top:2px;left:2px;padding:2px 5px;border:1px solid #e6c765;border-radius:4px;background:#122331;box-shadow:0 1px 3px #0008;font-size:12px}
+.fc-sbc-futbin-label[data-price-status=stale]{color:#edcc80;border-color:#bd8e36}
+.fc-sbc-futbin-label[data-price-status=unavailable]{color:#c2cad0;opacity:.8}
+.fc-sbc-futbin-label[data-price-status=loading]{color:#b9c8d0}
+@media(max-width:600px){.fc-sbc-futbin-label.fc-row{font-size:12px;right:25px;top:7px}}
+
+body:has(.ut-one-click-sbc-squad-conflict-popup-view,.ut-one-click-sbc-submit-confirm-popup-view) .fc-sbc-futbin-label{visibility:hidden}
+
+
+.fc-sbc-futbin-label:is([data-price-status=loading],[data-price-status=unavailable]){display:none}

@@ -1,0 +1,20 @@
+FC SBC Helper 0.26.8 | Bilgisayarda Chrome kurulumu
+
+EA, oyun içi otomasyonu yasaklıyor. Hesap veya transfer pazarı erişimin kısıtlanabilir.
+https://help.ea.com/en/articles/ea-sports-fc/fc-rules/
+KKG gönderimi ve paket açma geri alınamaz. Pazar işlemleri coin harcayabilir.
+Sadece güvendiğin kaynaklardan gelen eklentileri yükle.
+
+1. ZIP dosyasına sağ tıklayıp Tümünü ayıkla seçeneğiyle kalıcı bir klasöre çıkar.
+2. Bilgisayarda Chrome adres çubuğuna chrome://extensions yaz ve Enter'a bas.
+3. Sağ üstte Geliştirici modu seçeneğini aç.
+4. Paketlenmemiş öğe yükle düğmesine tıkla.
+5. Çıkardığın fc-sbc-helper klasörünü seç. İçinde manifest.json bulunmalı.
+6. EA FC Web App sekmesini yenile. FC SBC Helper panelini aç.
+
+Kurulumdan sonra klasörü silme veya taşıma. Güncellemek için aynı klasördeki dosyaları yenileriyle değiştir,
+Uzantılar sayfasında eklentiyi yeniden yükle ve EA sekmesini yenile.
+Kaldırmak için chrome://extensions sayfasında FC SBC Helper kartındaki Kaldır düğmesine bas.
+
+
+
