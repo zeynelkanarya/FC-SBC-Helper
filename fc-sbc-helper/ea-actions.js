@@ -377,6 +377,30 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
   if(allowPartial&&players.size>0)return Object.assign([...players.values()],{partial:details});
   throw Object.assign(Error('club-incomplete'),{clubRead:details});
  }
+ // An incomplete inventory is sufficient to use a card, never to infer absence.
+ async function confirmMissing(c,players,resources){
+  if(!players.partial)return;
+  const known=new Set(players.map(p=>String(p.definitionId)));
+  const seen=new Set(players.map(p=>String(p.id)));
+  for(const resource of new Set(resources.map(String))){
+   if(known.has(resource))continue;
+   const details={...players.partial,operation:'verify-version',resourceId:resource};
+   const incomplete=()=>{throw Object.assign(Error('club-incomplete'),{clubRead:details});};
+   if(!id(resource))incomplete();
+   const criteria=new runtime.UTSearchCriteriaDTO();
+   criteria.type=runtime.SearchType?.PLAYER??'player';
+   criteria.offset=0;criteria.count=100;criteria.defId=[Number(resource)];
+   await pause(500);current(c.id);
+   let result;
+   try{result=await observe(runtime.services.Club.search(criteria),'club');}
+   catch(error){error.clubRead={...details,response:error.diagnostics||null};throw error;}
+   current(c.id);
+   const data=result.response||result.data;
+   if(!Array.isArray(data?.items)||data.items.some(p=>p?.type!=='player'||!id(p.id)||String(p.definitionId)!==resource))incomplete();
+   if(!data.items.length&&data.retrievedAll!==true&&data.endOfList!==true)incomplete();
+   for(const p of data.items)if(!seen.has(String(p.id))){players.push(p);seen.add(String(p.id));}
+  }
+ }
  async function prepare(request){
   if(busy)return {status:'execution-busy'};busy=true;cancelled=false;prepared=null;spent=0;operationChallenge=null;lastSearch=null;excluded=new Set((Array.isArray(request?.excludedItemIds)?request.excludedItemIds:[]).slice(0,10000).map(id).filter(Boolean));
   try{
@@ -388,8 +412,10 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
    // Reuse only the exact solution in this repeat step. Execute still reads live ownership.
    const solution=request.solutions[0],solvedClub=solvedClubs.get(solution);
    solvedClubs.delete(solution);
-   const reuse=solvedClub&&request.solutions.length===1&&solvedClub.challenge===c&&solvedClub.signature===initial&&now()-solvedClub.time<5000&&(!solvedClub.players.partial||request.clubOnly===true);
-   const available=reuse?solvedClub.players:await loadClub(c.id,request.clubOnly===true);await refreshProtection(policy,available);current(c.id);available.sort((a,b)=>(policy?.rank(a)||0)-(policy?.rank(b)||0));
+   const reuse=solvedClub&&request.solutions.length===1&&solvedClub.challenge===c&&solvedClub.signature===initial&&now()-solvedClub.time<5000;
+   const available=reuse?solvedClub.players:await loadClub(c.id,true);
+   if(!request.clubOnly)await confirmMissing(c,available,request.solutions.flatMap(s=>s.slots.map(slot=>slot.resourceId)));
+   await refreshProtection(policy,available);current(c.id);available.sort((a,b)=>(policy?.rank(a)||0)-(policy?.rank(b)||0));
    for(const solution of request.solutions){
     if(!Array.isArray(solution.slots)||!solution.slots.length||solution.slots.length>11||solution.slots.some(s=>!id(s.resourceId)||s.identityConflict))throw Error('unresolved-identities');
     const used=new Set(),lines=[];let cost=0,reason=null,failure=null;
@@ -397,7 +423,7 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
     for(const slot of solution.slots){
      current(c.id);const resourceId=String(slot.resourceId),owned=available.find(p=>eligible(p)&&(!slot.itemId||String(p.id)===String(slot.itemId))&&String(p.definitionId)===resourceId&&!used.has(String(p.id))&&(slot.rating==null||p.rating===slot.rating));
      if(owned){used.add(String(owned.id));lines.push({resourceId,item:owned,owned:true});continue;}
-     if(request.clubOnly||slot.itemId){reason='club-item-unavailable';failure={resourceId,itemId:slot.itemId||null};break;}
+     if(request.clubOnly||slot.itemId||(available.partial&&available.some(p=>String(p.definitionId)===resourceId))){reason='club-item-unavailable';failure={resourceId,itemId:slot.itemId||null};break;}
      const listings=await search(resourceId,request.cap,c.id),item=listings.find(p=>!used.has(String(p.id))&&(slot.rating==null||p.rating===slot.rating));
      if(!item){reason='market-player-unavailable';failure={resourceId,name:typeof slot.name==='string'?slot.name.slice(0,100):null,rating:slot.rating??null,cap:request.cap,market:lastSearch};break;}used.add(String(item.id));const price=item.getAuctionData().buyNowPrice;cost+=price;lines.push({resourceId,item,owned:false,price});await pause(500);
     }
@@ -419,7 +445,14 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
    if(plan.cost&&coins()<plan.cost)throw Error('insufficient-funds');validate(c,plan.lines.map(l=>l.item));
    // For an owned-only plan, verify each exact live item before saving.
    const requiredIds=plan.lines.every(l=>l.owned)?plan.lines.map(l=>String(l.item.id)):null;
-   const actual=[],freshClub=await loadClub(c.id,plan.clubOnly===true&&!!requiredIds,requiredIds);await refreshProtection(policy,freshClub);current(c.id);freshClub.sort((a,b)=>(policy?.rank(a)||0)-(policy?.rank(b)||0));if(plan.lines.some(l=>!eligible(l.item)))throw Error('club-policy-changed');
+   const actual=[],freshClub=await loadClub(c.id,true,requiredIds);
+   await confirmMissing(c,freshClub,plan.lines.map(l=>l.resourceId));
+   await refreshProtection(policy,freshClub);current(c.id);freshClub.sort((a,b)=>(policy?.rank(a)||0)-(policy?.rank(b)||0));if(plan.lines.some(l=>!eligible(l.item)))throw Error('club-policy-changed');
+   for(const line of plan.lines){
+    const matches=freshClub.filter(p=>String(p.definitionId)===line.resourceId);
+    if(line.owned&&!matches.some(p=>String(p.id)===String(line.item.id)&&eligible(p)))throw Error('club-item-changed');
+    if(freshClub.partial&&!line.owned&&matches.length&&!matches.some(p=>eligible(p)))throw Error('club-policy-changed');
+   }
    for(const line of plan.lines){
     c=current(plan.challengeId);if(signature(c)!==plan.signature)throw Error('squad-changed');
     if(line.owned){const p=freshClub.find(p=>String(p.id)===String(line.item.id)&&String(p.definitionId)===line.resourceId&&eligible(p));if(!p)throw Error('club-item-changed');actual.push(p);continue;}
@@ -530,7 +563,7 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
    if(!Array.isArray(request.requirements)||request.requirements.length>40||(!request.nativeRules&&request.unparsedRequirements?.length))throw Error('unparsed-requirements');
    const count=request.nativeRules?c.squad.getNumOfRequiredPlayers?.():null;if(request.nativeRules&&(!Number.isInteger(count)||count<1||count>11))throw Error('club-player-count-unavailable');
    const requirements=request.nativeRules?[...request.requirements.filter(r=>r.key!=='players'),{key:'players',operator:'exact',value:count}]:request.requirements;
-   setPolicy(request);const initial=signature(c),players=await loadClub(c.id,request.clubOnly===true&&!request.marketCompletion);await refreshProtection(policy,players);current(c.id);const byId=new Map(players.filter(p=>eligible(p,'club')).map(p=>[String(p.id),p])),observedAt=new Date(now()).toISOString();let validated=0;
+   setPolicy(request);const initial=signature(c),players=await loadClub(c.id,true);await refreshProtection(policy,players);current(c.id);const byId=new Map(players.filter(p=>eligible(p,'club')).map(p=>[String(p.id),p])),observedAt=new Date(now()).toISOString();let validated=0;
    stage='solving-live-club';
    const records=[...byId.values()].map(p=>({itemId:String(p.id),resourceId:String(p.definitionId),assetId:id(p.assetId)||id(p.databaseId),positions:p.possiblePositions||p.basePossiblePositions||p.getBasePossiblePositions?.()||[],preferenceRank:policy?.rank(p)||0,rating:p.rating,clubId:p.teamId??p.clubId,nationId:p.nationId,leagueId:p.leagueId,game:27,itemType:'player',concept:false,loans:-1,protection:'unprotected',identitySource:'ea-club-model',observedAt}));
    const preferredClubIds=[];

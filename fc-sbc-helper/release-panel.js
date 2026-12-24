@@ -4,7 +4,7 @@ const popup=location.protocol==='chrome-extension:';
 if(!popup&&!panel)return;
 const box=document.createElement('div'),message=document.createElement('span'),link=document.createElement('a'),button=document.createElement('button');
 box.style.cssText='box-sizing:border-box;width:100%;max-width:300px;font:13px/1.45 system-ui;color:#eef6ff;border-radius:10px;background:#102333;border:1px solid #48dfbc;padding:11px;margin:0 0 8px';
-link.href='https://github.com/zyyasamis-cmd/FC-SBC-Helper/releases/latest/download/FC-SBC-Helper.zip';
+link.href='https://github.com/zeynelkanarya/FC-SBC-Helper/releases/latest/download/FC-SBC-Helper.zip';
 link.target='_blank';link.rel='noopener noreferrer';link.textContent='Yeni sürümü indir ↓';
 link.style.cssText='display:block;text-align:center;background:#51e4c3;color:#092333;border-radius:7px;margin-top:8px;padding:8px;font-weight:700;text-decoration:none';
 box.append(message);

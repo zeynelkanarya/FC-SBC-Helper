@@ -1,5 +1,5 @@
 (()=>{
-const endpoint='https://api.github.com/repos/zyyasamis-cmd/FC-SBC-Helper/releases/latest';
+const endpoint='https://api.github.com/repos/zeynelkanarya/FC-SBC-Helper/releases/latest';
 const valid=v=>typeof v==='string'&&/^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(v);
 function newer(a,b){
  if(!valid(a)||!valid(b))return false;
