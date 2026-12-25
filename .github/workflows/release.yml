@@ -32,6 +32,8 @@ jobs:
             echo "Already published $tag"
             exit 0
           fi
+          printf "\n\n" >> KURULUM.txt
+          cat LICENSE >> KURULUM.txt
           7z a -tzip FC-SBC-Helper.zip fc-sbc-helper KURULUM.txt
           7z t FC-SBC-Helper.zip
-          gh release create "$tag" FC-SBC-Helper.zip windows/FC-Helper-Setup.exe --target "$GITHUB_SHA" --title "FC SBC Helper $version" --notes "Windows otomatik güncelleme için FC-Helper-Setup.exe, elle kurulum için FC-SBC-Helper.zip seçin. Kurulum yönergeleri depoda. EA oyun içi otomasyonu yasaklar. Kullanım hesap kısıtlamasına yol açabilir." --latest
+          gh release create "$tag" FC-SBC-Helper.zip windows/FC-Helper-Setup.exe --target "$GITHUB_SHA" --title "FC SBC Helper $version" --notes "Windows otomatik güncelleme için FC-Helper-Setup.exe, elle kurulum için FC-SBC-Helper.zip seçin. Kurulum yönergeleri depoda. EA oyun içi otomasyonu yasaklar. Kullanım hesap kısıtlamasına yol açabilir. [Code signing policy](https://github.com/zeynelkanarya/FC-SBC-Helper/blob/main/CODE_SIGNING.md) · [Gizlilik](https://github.com/zeynelkanarya/FC-SBC-Helper/blob/main/PRIVACY.md)" --latest

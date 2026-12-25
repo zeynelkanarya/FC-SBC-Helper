@@ -20,3 +20,9 @@ Kaldırmak için chrome://extensions sayfasında FC SBC Helper kartındaki Kald�
 
 
 Güncellemeler için GitHub API üzerinden herkese açık sürüm bilgisi kontrol edilir. Yeni sürüm varsa paneldeki bağlantıya tıkla. ZIP dosyası otomatik kurulmaz.
+
+Lisans ve gizlilik
+https://github.com/zeynelkanarya/FC-SBC-Helper/blob/main/LICENSE
+https://github.com/zeynelkanarya/FC-SBC-Helper/blob/main/PRIVACY.md
+Code signing policy
+https://github.com/zeynelkanarya/FC-SBC-Helper/blob/main/CODE_SIGNING.md

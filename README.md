@@ -36,3 +36,9 @@ Yukarıdaki bağlantı son yayımlanan sürüme gider. Yeni paketi aynı klasör
 
 Güncellenen uzantıyı ve manifest.json içindeki yeni sürüm numarasını birlikte main dalına gönder. GitHub Actions dosyaları kontrol eder, ZIP hazırlar ve yeni bir sürüm yayımlar. Kullanılmış sürüm numarasını tekrar kullanma.
 
+
+## Lisans ve gizlilik
+
+[MIT lisansı](LICENSE) · [Gizlilik politikası](PRIVACY.md) · [Code signing policy](CODE_SIGNING.md)
+
+SignPath Foundation ücretsiz imza programına başvuru hazırlığı sürüyor. Mevcut Windows yükleyicisi imzasızdır. Kurulum, geçerli kullanıcı için Chrome güncelleme bağlantısı ekler.

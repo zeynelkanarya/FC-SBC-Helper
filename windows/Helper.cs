@@ -112,7 +112,7 @@ class Helper {
  }
  static void Setup(){
   const string title="FC SBC Helper · Windows";
-  var choice=MessageBox.Show("Evet — Kur veya onar. Chrome açıkken GitHub sürümleri otomatik yüklenir. EA sekmeleri açıkken güncellemeler bekler. EA oyun içi otomasyonu yasaklar. Hesap kısıtlanabilir.\n\nHayır — Otomatik güncelleme bağlantısını kaldır.\nİptal — Çık.",title,MessageBoxButtons.YesNoCancel,MessageBoxIcon.Information);
+  var choice=MessageBox.Show("Evet — Kur veya onar. Bu kullanıcı için Chrome bağlantısı eklenir, dosyalar %LOCALAPPDATA%\\FC-SBC-Helper içine yazılır. Chrome açıkken GitHub sürümleri otomatik yüklenir. EA sekmeleri açıkken güncellemeler bekler. EA oyun içi otomasyonu yasaklar. Hesap kısıtlanabilir.\n\nGizlilik: https://github.com/zeynelkanarya/FC-SBC-Helper/blob/main/PRIVACY.md\n\nHayır — Otomatik güncelleme bağlantısını kaldır.\nİptal — Çık.",title,MessageBoxButtons.YesNoCancel,MessageBoxIcon.Information);
   if(choice==DialogResult.Cancel)return;
   if(choice==DialogResult.No){
    Registry.CurrentUser.DeleteSubKey(Reg,false);
