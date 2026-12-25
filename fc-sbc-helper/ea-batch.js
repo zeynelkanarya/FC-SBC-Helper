@@ -1,7 +1,7 @@
 /* Reads the open EA SBC set and quotes offscreen challenges; never exposes execution. */
 (()=>{
 const id=v=>/^[1-9]\d*$/.test(String(v||''))?String(v):null;
-function create(runtime,{makeEngine=globalThis.FCSBCEAActionFactory,timeout=15000}={}){
+function create(runtime,{makeEngine=globalThis.FCSBCEAActionFactory,timeout=45000}={}){
  let session=null,child=null,cancelled=false,discovery=null;
  const approvals=new Map();let approvalSequence=0;
  function openSet(){const root=(runtime._appMain||runtime.getAppMain?.())?._rootViewController,queue=[root],seen=new Set(),sets=new Map();while(queue.length&&seen.size<100){const node=queue.shift();if(!node||typeof node!=='object'||seen.has(node))continue;seen.add(node);for(const set of [node.sbset,node._set,node.sbcViewModel?.sbcSet,node._challenge?.setId?runtime.services?.SBC?.repository?.getSetById?.(node._challenge.setId):null])if(id(set?.id)&&typeof set.getChallenges==='function')sets.set(String(set.id),set);for(const key of ['currentController','leftController','rightController','_childViewControllers','childViewControllers']){const v=node[key];if(Array.isArray(v))queue.push(...v);else if(v&&typeof v==='object')queue.push(v);}}discovery={controllerCount:seen.size,setIds:[...sets.keys()],controllerTypes:[...new Set([...seen].map(n=>String(n.constructor?.name||'unknown').slice(0,80)))].slice(0,20)};return sets.size===1?[...sets.values()][0]:null;}

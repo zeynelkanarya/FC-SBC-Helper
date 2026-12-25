@@ -1,7 +1,7 @@
 /* Bounded club-only search. A draft never authorizes placement or spending. */
 (()=>{
 const dimensions={leagues:'leagueId',nations:'nationId',clubs:'clubId',sameLeague:'leagueId',sameNation:'nationId',sameClub:'clubId'};
-const supported=new Set([...Object.keys(dimensions),'players','gold','silver','bronze','quality']);
+const supported=new Set([...Object.keys(dimensions),'players','totw','gold','silver','bronze','quality']);
 const id=v=>(typeof v==='string'&&/^[1-9]\d*$/.test(v))||(Number.isSafeInteger(v)&&v>0);
 const quality=value=>({bronz:0,bronze:0,'gümüş':1,silver:1,'altın':2,gold:2})[String(value).toLocaleLowerCase('tr')];
 const level=rating=>rating>=75?2:rating>=65?1:0;
@@ -18,6 +18,7 @@ function prepare(requirements){
 }
 function actual(cards,key){
  if(key==='players')return cards.length;
+ if(key==='totw')return cards.filter(c=>c.totw===true).length;
  if(['gold','silver','bronze'].includes(key))return cards.filter(c=>level(c.rating)===({gold:2,silver:1,bronze:0})[key]).length;
  const counts=new Map();for(const card of cards){const value=String(card[dimensions[key]]);counts.set(value,(counts.get(value)||0)+1);}
  return key.startsWith('same')?Math.max(0,...counts.values()):counts.size;
@@ -28,7 +29,7 @@ function checks(cards,rules){return rules.map(rule=>{
 });}
 async function solve({requirements,records,unknownLines=[],unparsedRequirements=[],now=Date.now(),maxNodes=100000,maxMs=1500,signal,acceptCandidate,evaluateCandidate,slotPositions=[],preferredClubIds=[],minimizeCost=false}){
  const cost=cards=>cards.reduce((sum,card)=>sum+(card.acquisitionCost||0),0);
- let cheapest=null,cheapestCost=Infinity;
+ let foundAt=null,cheapest=null,cheapestCost=Infinity;
  const preferredClubs=new Set(preferredClubIds.map(String));
  const costPenalty=card=>minimizeCost&&cheapest?(card.acquisitionCost||0)/25:0;
  const ratingTarget=Math.max(0,...requirements.filter(r=>r.key==='rating'&&r.operator!=='max').map(r=>r.value));
@@ -49,13 +50,20 @@ async function solve({requirements,records,unknownLines=[],unparsedRequirements=
  const frequencies=new Map();for(const rule of groupRules){const field=dimensions[rule.key],counts=new Map();for(const card of pool)counts.set(String(card[field]),(counts.get(String(card[field]))||0)+1);frequencies.set(field,counts);}
  pool.sort((a,b)=>{for(const rule of groupRules){const field=dimensions[rule.key],counts=frequencies.get(field),delta=counts.get(String(b[field]))-counts.get(String(a[field]));if(delta)return delta;}return (a.preferenceRank||0)-(b.preferenceRank||0)||a.rating-b.rating||String(a.itemId).localeCompare(String(b.itemId));});
  const summary={...base,poolSize:pool.length,excluded,target};
+ const totw=rules.find(r=>r.key==='totw'&&r.operator==='exact')?.value||0;
+ if(totw&&actual(pool,'totw')<totw)return {...summary,status:'totw-missing'};
  if(pool.length<target)return {...summary,status:'insufficient-eligible-cards'};
  if(pool.length>500&&!evaluateCandidate)return {...summary,status:'candidate-limit'};
  for(const rule of rules){if(dimensions[rule.key]&&!rule.key.startsWith('same')&&rule.operator!=='max'&&actual(pool,rule.key)<rule.value)return {...summary,status:'no-counts-candidate'};}
  let nodes=0,halt=null,answer=null,evaluations=0;const feedback=[],evaluated=new Map(),searchInfo={method:evaluateCandidate?'native-feedback':'bounded-counts',evaluations:0,improvementRounds:0,...(evaluateCandidate?{bestCandidate:null,rejectedBeforeMeasurement:{},targets:requirements.filter(r=>['rating','chemistry'].includes(r.key)).map(({key,operator,value})=>({key,operator,value}))}:{})};const selected=[],assets=new Set(),started=Date.now();
+ const outOfTime=()=>Date.now()-started>maxMs||(foundAt!==null&&Date.now()-foundAt>12000);
+ let lastYield=started;
+ async function breathe(){
+  if(Date.now()-lastYield>=60){await new Promise(resolve=>setTimeout(resolve,0));lastYield=Date.now();}
+ }
  function fitness(cards,result){let penalty=(result.failedRequirements?.length||0)*10000;for(const [key,actual,weight]of [['rating',result.rating,100],['chemistry',result.chemistry,10]])for(const r of requirements.filter(r=>r.key===key&&Number.isFinite(r.value))){const v=Number.isFinite(actual)?actual:0;penalty+=weight*(r.operator==='max'?Math.max(0,v-r.value):r.operator==='exact'?Math.abs(v-r.value):Math.max(0,r.value-v));}return -penalty+(Number.isFinite(result.chemistry)?result.chemistry*.01:0)-cards.reduce((sum,c)=>sum+(c.preferenceRank||0)*.01+c.rating*.00001,0);}
- async function accept(cards){if(!evaluateCandidate)return !acceptCandidate||await acceptCandidate(cards);const key=cards.map(c=>String(c.itemId)).sort().join(',');if(evaluated.has(key))return minimizeCost?false:evaluated.get(key).passed;const result=await evaluateCandidate(cards);evaluations++;searchInfo.evaluations=evaluations;const value={cards:cards.slice(),passed:result?.passed===true,score:minimizeCost&&result?.passed?1e12-cost(cards):fitness(cards,result||{})};evaluated.set(key,value);feedback.push(value);
-  if(minimizeCost&&value.passed&&cost(cards)<cheapestCost){cheapest=cards.slice();cheapestCost=cost(cards);searchInfo.bestCost=cheapestCost;}
+ async function accept(cards){if(totw&&actual(cards,'totw')!==totw)return false;if(!evaluateCandidate)return !acceptCandidate||await acceptCandidate(cards);const key=cards.map(c=>String(c.itemId)).sort().join(',');if(evaluated.has(key))return minimizeCost?false:evaluated.get(key).passed;const result=await evaluateCandidate(cards);evaluations++;searchInfo.evaluations=evaluations;const value={cards:cards.slice(),passed:result?.passed===true,score:minimizeCost&&result?.passed?1e12-cost(cards):fitness(cards,result||{})};evaluated.set(key,value);feedback.push(value);
+  if(minimizeCost&&value.passed&&cost(cards)<cheapestCost){foundAt??=Date.now();cheapest=cards.slice();cheapestCost=cost(cards);searchInfo.bestCost=cheapestCost;}
   if(result?.rejection){
    const counts=searchInfo.rejectedBeforeMeasurement;
    counts[result.rejection]=(counts[result.rejection]||0)+1;
@@ -81,8 +89,8 @@ async function solve({requirements,records,unknownLines=[],unparsedRequirements=
  async function search(index){
   if(halt||answer)return;
   if(signal?.aborted){halt='stopped';return;}
-  if(++nodes>maxNodes||Date.now()-started>maxMs){halt='search-limit';return;}
-  if(nodes%256===0)await new Promise(resolve=>setTimeout(resolve,0));
+  if(++nodes>maxNodes||outOfTime()){halt='search-limit';return;}
+  if(nodes%64===0)await breathe();
   if(!feasible(index)||pool.length-index<target-selected.length)return;
   if(minimizeCost&&cost(selected)>=cheapestCost)return;
   if(selected.length===target){if(checks(selected,rules).every(c=>c.passed)&&(await accept(selected.slice())))answer=selected.slice();return;}
@@ -91,8 +99,28 @@ async function solve({requirements,records,unknownLines=[],unparsedRequirements=
    selected.push(card);assets.add(asset);await search(i+1);assets.delete(asset);selected.pop();
   }
  }
+ // Test rating-balanced squads before chemistry-based groups. Keep native validation.
+ if(ratingTarget&&evaluateCandidate&&target>=4){
+  for(const cap of new Set([ratingTarget,ratingTarget+1,99])){
+   await breathe();
+   if(signal?.aborted){halt='stopped';break;}
+   if(++nodes>maxNodes||outOfTime()){halt='search-limit';break;}
+   const draft=[],used=new Set();
+   const ranked=pool.filter(c=>c.rating<=cap||c.totw).sort((a,b)=>
+    Number(!!b.totw)-Number(!!a.totw)||
+    (cap===99?0:(a.acquisitionCost||0)-(b.acquisitionCost||0))||
+    (a.totw&&cap!==99?a.rating-b.rating:b.rating-a.rating)||(a.preferenceRank||0)-(b.preferenceRank||0));
+   for(const card of ranked){
+    const asset=String(card.assetId);
+    if(used.has(asset)||(card.totw&&actual(draft,'totw')>=totw))continue;
+    used.add(asset);draft.push(card);
+    if(draft.length===target)break;
+   }
+   if(draft.length===target&&checks(draft,rules).every(r=>r.passed)&&await accept(draft)){answer=draft;break;}
+  }
+ }
  // Try coherent club/league/nation groups before enumerating arbitrary combinations.
- if((acceptCandidate||evaluateCandidate)&&target>=4){const tried=new Set();
+ if(!halt&&!answer&&(acceptCandidate||evaluateCandidate)&&target>=4){const tried=new Set();
  const clubMinimum=Math.max(0,...rules.filter(r=>r.key==='sameClub'&&r.operator!=='max').map(r=>r.value));
  const clubs=new Map();
  if(evaluateCandidate&&clubMinimum>1)for(const card of pool){
@@ -119,11 +147,12 @@ async function solve({requirements,records,unknownLines=[],unparsedRequirements=
  }
  const seeds=[...diverse,...anchors.slice(0,32),...pool.slice(0,32).map(anchor=>({anchor,core:0}))];
  for(const {anchor,core} of [...pool.filter(card=>preferredClubs.has(String(card.clubId))).slice(0,12).map(anchor=>({anchor,core:0})),...seeds]){
-  if(signal?.aborted){halt='stopped';break;}if(Date.now()-started>maxMs){halt='search-limit';break;}
+  if(signal?.aborted){halt='stopped';break;}if(outOfTime()){halt='search-limit';break;}
   const draft=[],taken=new Set(),open=slotPositions.slice();
-  while(draft.length<target){if(++nodes>maxNodes){halt='search-limit';break;}const slots=target-draft.length,goldNeed=Math.max(0,...rules.filter(r=>r.key==='gold'&&r.operator!=='max').map(r=>r.value-actual(draft,'gold')));
+  while(draft.length<target){await breathe();if(signal?.aborted){halt="stopped";break;}if(++nodes>maxNodes||outOfTime()){halt='search-limit';break;}const slots=target-draft.length,goldNeed=Math.max(0,...rules.filter(r=>r.key==='gold'&&r.operator!=='max').map(r=>r.value-actual(draft,'gold')));
    const qualityNeed=rules.filter(r=>['gold','silver','bronze'].includes(r.key)&&r.operator!=='max').map(rule=>({rule,missing:Math.max(0,rule.value-actual(draft,rule.key))}));
-   const ranked=pool.filter(c=>!taken.has(String(c.assetId))&&(draft.length>=core||String(c.clubId)===String(anchor.clubId))).map(card=>({card,score:ratingBonus(card)+qualityNeed.reduce((score,{rule,missing})=>score+(missing>0&&level(card.rating)===({gold:2,silver:1,bronze:0})[rule.key]?100:0),0)+(preferredClubs.has(String(card.clubId))&&!draft.some(member=>preferredClubs.has(String(member.clubId)))?150:0)+(card.itemId===anchor.itemId?20:0)+(String(card.clubId)===String(anchor.clubId)?12:0)+(String(card.leagueId)===String(anchor.leagueId)?8:0)+(String(card.nationId)===String(anchor.nationId)?4:0)+(core?draft.reduce((score,member)=>score+(String(member.leagueId)===String(card.leagueId)?3:0)+(String(member.nationId)===String(card.nationId)?4:0),0):0)+(goldNeed>=slots&&card.rating>=75?100:0)+(open.some(p=>(card.positions||[]).includes(p))?16:0)-(card.preferenceRank||0)-costPenalty(card)})).sort((a,b)=>b.score-a.score);
+   const needTotw=totw-actual(draft,'totw');
+   const ranked=pool.filter(c=>(needTotw>0||!c.totw)&&!taken.has(String(c.assetId))&&(draft.length>=core||String(c.clubId)===String(anchor.clubId))).map(card=>({card,score:(needTotw>0&&card.totw?1000:0)+ratingBonus(card)+qualityNeed.reduce((score,{rule,missing})=>score+(missing>0&&level(card.rating)===({gold:2,silver:1,bronze:0})[rule.key]?100:0),0)+(preferredClubs.has(String(card.clubId))&&!draft.some(member=>preferredClubs.has(String(member.clubId)))?150:0)+(card.itemId===anchor.itemId?20:0)+(String(card.clubId)===String(anchor.clubId)?12:0)+(String(card.leagueId)===String(anchor.leagueId)?8:0)+(String(card.nationId)===String(anchor.nationId)?4:0)+(core?draft.reduce((score,member)=>score+(String(member.leagueId)===String(card.leagueId)?3:0)+(String(member.nationId)===String(card.nationId)?4:0),0):0)+(goldNeed>=slots&&card.rating>=75?100:0)+(open.some(p=>(card.positions||[]).includes(p))?16:0)-(card.preferenceRank||0)-costPenalty(card)})).sort((a,b)=>b.score-a.score);
    const next=ranked.find(({card})=>{const cards=[...draft,card],remaining=target-cards.length;return rules.every(r=>{if(r.key==='quality')return true;const v=actual(cards,r.key);return (r.operator==='min'||v<=r.value)&&(r.operator==='max'||v+remaining>=r.value);});})?.card;
    if(!next)break;draft.push(next);taken.add(String(next.assetId));const index=open.findIndex(p=>(next.positions||[]).includes(p));if(index>=0)open.splice(index,1);
   }
@@ -190,7 +219,7 @@ async function solve({requirements,records,unknownLines=[],unparsedRequirements=
   for(let rank=0;rank<4&&!answer&&!halt;rank++){
    for(const queue of proposals){
     if(signal?.aborted){halt='stopped';break;}
-    if(++nodes>maxNodes||Date.now()-started>maxMs){halt='search-limit';break;}
+    if(++nodes>maxNodes||outOfTime()){halt='search-limit';break;}
     if(nodes%16===0)await new Promise(resolve=>setTimeout(resolve,0));
     const candidate=queue[rank];
     if(!candidate||evaluated.has(candidate.key))continue;

@@ -92,7 +92,7 @@ function create(runtime,{getChallenge,playableSlots,makeEngine,observe,pause,par
   const clubOnly=request.sourceMode==='club';
   if(!clubOnly&&(!Number.isSafeInteger(request.budget)||request.budget<1||!Number.isSafeInteger(request.cap)||request.cap<1))return {status:'budget-required'};
   stopped=false;
-  session={setId:String(set.id),token:String(++sequence)+'-'+now(),challengeId:String(c.id),challenge:c,set,count:request.count,completed:0,spent:0,budget:clubOnly?0:request.budget,cap:clubOnly?1:request.cap,clubOnly,policy:JSON.stringify(request.clubPolicy||{}),used:new Set(),excluded:(request.excludedItemIds||[]).map(String)};
+  session={totwApproval:request.totwApproval,setId:String(set.id),token:String(++sequence)+'-'+now(),challengeId:String(c.id),challenge:c,set,count:request.count,completed:0,spent:0,budget:clubOnly?0:request.budget,cap:clubOnly?1:request.cap,clubOnly,policy:JSON.stringify(request.clubPolicy||{}),used:new Set(),excluded:(request.excludedItemIds||[]).map(String)};
   return state(session,'repeat-ready',{repeatToken:session.token,title:String(c.name||'KKG')});
  }
  async function step(request){
@@ -142,7 +142,7 @@ function create(runtime,{getChallenge,playableSlots,makeEngine,observe,pause,par
    check(s);stage='solve';submissionStarted=false;execution=null;
    const remaining=s.budget-s.spent;
    if(!s.clubOnly&&remaining<=0)fail('over-budget');
-   const input={challengeId:s.challengeId,clubOnly:s.clubOnly,clubPolicy:request.clubPolicy,budget:s.clubOnly?1:remaining,cap:s.cap,excludedItemIds:[...s.excluded,...s.used]};
+   const input={totwApproval:s.totwApproval,challengeId:s.challengeId,clubOnly:s.clubOnly,clubPolicy:request.clubPolicy,budget:s.clubOnly?1:remaining,cap:s.cap,excludedItemIds:[...s.excluded,...s.used]};
    const solved=await child.solveClub({...input,requirements,nativeRules:true,marketCompletion:!s.clubOnly});check(s);
    if(solved.status!=='club-solution-ready'||!solved.solution)return stop(s,solved.status,{solver:solved,transition});
    const quote=await child.prepare({...input,solutions:[solved.solution]});check(s);
@@ -157,7 +157,7 @@ function create(runtime,{getChallenge,playableSlots,makeEngine,observe,pause,par
    // Refresh protection immediately before consuming the saved squad.
    const used=(execution.usedItemIds||[]).map(String);
    const policy=runtime.FCSBCClubPolicy||globalThis.FCSBCClubPolicy||(typeof require==='function'?require('./club-policy.js'):null);
-   const protection=policy?.create(runtime,request.clubPolicy||{});
+   const protection=policy?.create(runtime,request.clubPolicy||{},s.totwApproval?.count||0);
    const collection=runtime.repositories?.Item?.club?.items;
    const players=collection&&typeof collection.values==='function'?[...collection.values()]:[];
    if(!protection)fail('club-policy-unavailable');protection.refresh(players);
@@ -170,6 +170,7 @@ function create(runtime,{getChallenge,playableSlots,makeEngine,observe,pause,par
       new Set(used).size!==count||actual.some((p,i)=>p?.type!=='player'||!used.includes(ids[i]))){
     return stop(s,'repeat-squad-mismatch',{execution,submitted:false,details});
    }
+   if(s.totwApproval&&(policy.totwCount(s.challenge)!==s.totwApproval.count||actual.filter(policy.isTotw).length!==s.totwApproval.count))fail('totw-mismatch');
    const purchased=new Set((execution.purchases||[]).map(p=>String(p.itemId)));
    const blocked=actual.filter(p=>!protection.allows(p,purchased.has(String(p.id))?'market':'club'));
    if(blocked.length)return stop(s,'club-policy-changed',{execution,submitted:false,details:{...details,blocked:blocked.map(p=>({id:String(p.id),rating:p.rating,source:purchased.has(String(p.id))?'market':'club'}))}});
