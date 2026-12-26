@@ -22,10 +22,12 @@ function create(runtime,{now=()=>Date.now(),pause=ms=>new Promise(r=>setTimeout(
   }return found.size===1?[...found.values()][0]:null;
  }
  let scorePlan=null;
- async function scorePreview(request){
-  if(busy)return {status:'execution-busy'};
+ async function scorePreview(request){return calculateScore(request);}
+ async function calculateScore(request,offscreen=null){
+  if(busy&&!offscreen)return {status:'execution-busy'};
   scorePlan=null;
-  const controller=challenge(true),model=controller?.viewModel,task=model?.getChallenge();
+  const controller=offscreen?null:challenge(true),model=offscreen?.model||controller?.viewModel,task=model?.getChallenge();
+  const changed=()=>offscreen?(offscreen.check(),false):challenge(true)!==controller;
   if(!task)return {status:'score-unavailable'};
   busy=true;cancelled=false;
   try{
@@ -33,17 +35,17 @@ function create(runtime,{now=()=>Date.now(),pause=ms=>new Promise(r=>setTimeout(
    if(![selected,submitted,limit].every(v=>Number.isSafeInteger(v)&&v>=0))return {status:'score-unavailable'};
    const selectedIds=model._selectedItemIds;
    if(!selectedIds||typeof selectedIds.has!=='function')return {status:'score-unavailable'};
-   const api=globalThis.FCSBCClubPolicy;
+   const api=policyApi();
    if(!api)return {status:'club-policy-unavailable'};
    const protection=api.create(runtime,request.clubPolicy||{});
    const criteria=model._buildCriteria?.();
    if(!criteria||typeof runtime.services?.Club?.search!=='function')return {status:'score-unavailable'};
    const items=new Map();let complete=false;
    for(let offset=0,batch=0;batch<200;batch++){
-    if(cancelled||challenge(true)!==controller)throw Error('score-context-changed');
+    if(cancelled||changed())throw Error('score-context-changed');
     criteria.offset=offset;criteria.count=61;
     const response=await observe(runtime.services.Club.search(criteria),'score-club');
-    if(cancelled||challenge(true)!==controller)throw Error('score-context-changed');
+    if(cancelled||changed())throw Error('score-context-changed');
     const data=response.response??response.data;
     if(!Array.isArray(data?.items))throw Error('score-club-invalid');
     const before=items.size;
@@ -54,9 +56,9 @@ function create(runtime,{now=()=>Date.now(),pause=ms=>new Promise(r=>setTimeout(
    }
    const page=[...items.values()];
    await refreshProtection(protection,[...club(),...page]);
-   if(challenge(true)!==controller)throw Error('score-context-changed');
+   if(changed())throw Error('score-context-changed');
    const remaining=Math.max(0,task.scoreRequirement-submitted-selected);
-   const candidates=page.filter(p=>id(p.id)&&p.type==='player'&&money(p.sbsScore)&&!selectedIds.has(p.id)&&!selectedIds.has(String(p.id))&&p.loans===-1&&p.isLocked?.()!==true&&protection.allows(p,'club'))
+   const candidates=page.filter(p=>(!offscreen||(!offscreen.excluded.has(String(p.id))&&p.concept!==true&&p.isConcept?.()!==true))&&id(p.id)&&p.type==='player'&&money(p.sbsScore)&&!selectedIds.has(p.id)&&!selectedIds.has(String(p.id))&&p.loans===-1&&p.isLocked?.()!==true&&protection.allows(p,'club'))
     .sort((a,b)=>b.sbsScore-a.sbsScore||protection.rank(a)-protection.rank(b));
    const slots=Math.max(0,limit-selectedIds.size);
    const value=card=>card.isTradeable?.()===false?0:money(card.getMarketAverage?.())?card.getMarketAverage():Infinity;
@@ -82,12 +84,17 @@ function create(runtime,{now=()=>Date.now(),pause=ms=>new Promise(r=>setTimeout(
    for(const p of suggested){
     cards.push({name:String(p._staticData?.commonName||p._staticData?.name||p.commonName||p.name||p.definitionId).slice(0,100),rating:p.rating,points:p.sbsScore,eaAverage:Number.isFinite(value(p))?value(p):null});
    }
+   if(offscreen){
+    if(cancelled||changed())throw Error('score-context-changed');
+    if(points<remaining||!suggested.length)return {status:'score-insufficient'};
+    return {status:'score-ready',suggested,points,remaining,protection};
+   }
    const market=remaining>0?await scoreMarket(candidates,Math.max(0,limit-selectedIds.size),remaining,protection,controller):null;
    if(challenge(true)!==controller||cancelled||model.getSelectedScore()!==selected)throw Error('score-context-changed');
    const token=String(++sequence)+'-'+now();
    scorePlan={token,controller,model,criteria,selectedIds:[...selectedIds],suggested};
    return {status:'score-preview-ready',token,target:task.scoreRequirement,submitted,selected,remaining,points,cards,scanned:page.length,complete,market,clubValue,unknownClubValue,clubOptimization:optimized?'exact':'bounded-fallback'};
-  }catch(error){return {status:error.message};}finally{busy=false;}
+   }catch(error){return {status:error.message};}finally{if(!offscreen)busy=false;}
  }
  function optimizeScore(cards,slots,target,value,protection){
   if(!target)return [];
@@ -667,7 +674,7 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
   if(busy)return {status:'execution-busy'};
   const api=globalThis.FCSBCRepeat||(typeof require==='function'?require('./ea-repeat.js'):null);
   if(!api)return {status:'repeat-service-unavailable'};
-  if(!repeatEngine)repeatEngine=api.create(runtime,{getChallenge:challenge,playableSlots,makeEngine:scope=>create(scope,{now,pause,timeout,repeatChild:true}),observe,pause,now,parseRules:text=>(globalThis.FCSBCRules||(typeof require==='function'?require('./rules.js'):null))?.parse(text)});
+  if(!repeatEngine)repeatEngine=api.create(runtime,{getChallenge:challenge,playableSlots,makeEngine:scope=>create(scope,{now,pause,timeout,repeatChild:true}),planScore:calculateScore,observe,pause,now,parseRules:text=>(globalThis.FCSBCRules||(typeof require==='function'?require('./rules.js'):null))?.parse(text)});
   busy=true;try{return await repeatEngine[action](request||{});}finally{busy=false;}
  }
  return {playableSlots,repeat,scorePreview,scoreSelect,snapshot,prepare,execute,inspect,solveClub,resolveIdentities,sale,cancel:()=>{cancelled=true;prepared=null;repeatEngine?.cancel();return {status:'cancelling'};}};

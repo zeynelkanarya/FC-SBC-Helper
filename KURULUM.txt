@@ -1,4 +1,4 @@
-FC SBC Helper 0.27.1 | Bilgisayarda Chrome kurulumu
+FC SBC Helper 0.27.2 | Bilgisayarda Chrome kurulumu
 
 EA, oyun içi otomasyonu yasaklıyor. Hesap veya transfer pazarı erişimin kısıtlanabilir.
 https://help.ea.com/en/articles/ea-sports-fc/fc-rules/
@@ -26,3 +26,6 @@ https://github.com/zeynelkanarya/FC-SBC-Helper/blob/main/LICENSE
 https://github.com/zeynelkanarya/FC-SBC-Helper/blob/main/PRIVACY.md
 Code signing policy
 https://github.com/zeynelkanarya/FC-SBC-Helper/blob/main/CODE_SIGNING.md
+
+Favori KKG’ler için Tekrarlı KKG ve favoriler bölümünü aç. Puanlı KKG’ler isteğe bağlıdır ve yalnızca kulüp kartlarını kullanır. Tek gönderimde puan yetmezse sıra durur.
+Paketlerde satılabilir oyuncuları transfer listesine göndermek için Otomatik paket aç bölümündeki seçeneği işaretle.

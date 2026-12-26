@@ -115,6 +115,12 @@ function create(r){
     if(r.document?.hidden)throw Error('hidden');
     if(typeof Controller!=='function'||typeof view.presentViewController!=='function'||typeof view.dismissViewController!=='function')throw Error('animation');
    }
+   if(input.transferPlayers===true){
+    const repo=r.repositories.Item;
+    if(piles.TRANSFER==null)throw Error('pending');
+    const capacity=repo.getPileSize?.(piles.TRANSFER),used=repo.numItemsInCache?.(piles.TRANSFER);
+    if(Number.isInteger(capacity)&&capacity>0&&Number.isInteger(used)&&used>=capacity)throw Error('full');
+   }
    stage='open';
    const result=await observe(pack.open());
    if(!Array.isArray(result?.items)||!result.items.length)throw Error('unknown');
@@ -142,7 +148,13 @@ function create(r){
     if(trade&&locked)return null;
     if(trade)return 'TRANSFER';
     if(locked)return (p.type==='player'||p.isPlayer?.()===true)&&p.isStorable?.()!==false?'STORAGE':null;
-    return p.isMovable?.()===true?'CLUB':null;
+    if(p.isMovable?.()!==true)return null;
+    if(input.transferPlayers===true&&(p.type==='player'||p.isPlayer?.()===true)){
+     const tradable=typeof p.isTradeable==='function'?p.isTradeable():p.tradable;
+     if(tradable===true)return 'TRANSFER';
+     if(tradable!==false)return null;
+    }
+    return 'CLUB';
    }
    let items=await pending();
    if(ids.size!==result.items.length)throw Error('pending');

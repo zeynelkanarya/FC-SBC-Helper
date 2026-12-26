@@ -2,10 +2,10 @@
  const pane=document.getElementById('fc-sbc-helper-panel')?.shadowRoot?.querySelector('#helperMainPane');
  if(!pane)return;
  const box=document.createElement('details');
- box.innerHTML='<summary><b>Otomatik paket aç</b></summary><p>Mağaza → Paketlerim ekranını aç. Sadece mevcut paketlerin açılır. Satın alma veya hızlı satış yapılmaz.</p><button>Listeyi yenile</button><label>Paket türü<select disabled></select></label><label>Adet<input type="number" min="1" value="1" step="1"></label><label><input type="checkbox" checked>EA paket açılışını göster</label><p>Oyuncular ve taşınabilir diğer öğeler kulübe, uygun takas edilemeyen oyuncu kopyaları KKG deposuna, takas edilebilen kopyalar transfer listesine gider. Açılan paket geri alınamaz.</p><button disabled>Aç ve yerleştir</button><button disabled>Durdur</button><button id="packAll" style="display:block;width:98%;border:1px solid #54ebcb;background:#153b46">Tüm paketlerimi aç</button><p role="status"></p><ol style="max-height:145px;overflow:auto;padding-left:24px"></ol>';
+ box.innerHTML='<summary><b>Otomatik paket aç</b></summary><p>Mağaza → Paketlerim ekranını aç. Sadece mevcut paketlerin açılır. Satın alma veya hızlı satış yapılmaz.</p><button>Listeyi yenile</button><label>Paket türü<select disabled></select></label><label>Adet<input type="number" min="1" value="1" step="1"></label><label><input type="checkbox" checked>EA paket açılışını göster</label><label><input type="checkbox" id="transferPlayers">Tüm satılabilir oyuncuları transfer listesine gönder</label><p>Satışa çıkarılmaz. Seçenek kapalıyken oyuncular ve taşınabilir diğer öğeler kulübe, uygun takas edilemeyen oyuncu kopyaları KKG deposuna, takas edilebilen kopyalar transfer listesine gider. Açılan paket geri alınamaz.</p><button disabled>Aç ve yerleştir</button><button disabled>Durdur</button><button id="packAll" style="display:block;width:98%;border:1px solid #54ebcb;background:#153b46">Tüm paketlerimi aç</button><p role="status"></p><ol style="max-height:145px;overflow:auto;padding-left:24px"></ol>';
  box.id='packPanel';pane.append(box);
  const [refresh,start,stop,all]=box.querySelectorAll('button'),select=box.querySelector('select'),animate=box.querySelector('[type=checkbox]'),count=box.querySelector('input'),status=box.querySelector('p[role]'),log=box.querySelector('ol');
- let running=false,halt=false;
+ const transfer=box.querySelector('#transferPlayers');let running=false,halt=false;
  const reopen=document.createElement('button');
  reopen.textContent='Son paket özetini göster';reopen.hidden=true;box.append(reopen);
  function summary(cards,title,note){
@@ -59,10 +59,10 @@
  }
  const messages={animation:'EA açılışı gösterilemedi. Paketlerini ve atanmamış öğeleri kontrol et.',hidden:'Paketleri izlemek için EA sekmesini açık tut.',full:'Yeterli boş yer yok.',partial:'Aktarım tamamlanamadı. Atanmamış öğeleri kontrol et.',screen:'Mağaza → Paketlerim ekranını açıp yüklenmesini bekle.',pending:'Atanmamış öğeleri veya oyuncu seçimlerini kontrol et.',missing:'Seçilen paket artık bulunamadı.',rejected:'EA işlemi reddetti. Paketlerini ve atanmamış öğeleri kontrol et.',unknown:'Sonuç doğrulanamadı. Yeniden denemeden önce paketlerini ve atanmamış öğeleri kontrol et.',stopped:'Durduruldu. Atanmamış öğeleri kontrol et.','execution-busy':'Başka bir işlem devam ediyor.'};
  async function send(action,id,update=false){
-  try{return await chrome.runtime.sendMessage({type:'fc-sbc-ea-pack-'+action,request:{id,animate:animate.checked,refresh:update}})||{status:'unknown'};}catch{return {status:'unknown'};}
+  try{return await chrome.runtime.sendMessage({type:'fc-sbc-ea-pack-'+action,request:{id,animate:animate.checked,refresh:update,transferPlayers:transfer.checked}})||{status:'unknown'};}catch{return {status:'unknown'};}
  }
  function lock(value){
-  running=value;all.disabled=refresh.disabled=animate.disabled=count.disabled=value;select.disabled=start.disabled=value||!select.options.length;
+  running=value;all.disabled=refresh.disabled=transfer.disabled=animate.disabled=count.disabled=value;select.disabled=start.disabled=value||!select.options.length;
  }
  select.onchange=()=>{count.max=select.selectedOptions[0]?.dataset.count||1;count.value=1;};
  refresh.onclick=async()=>{
@@ -102,7 +102,7 @@
   const total=groups.reduce((sum,g)=>sum+g.count,0);
   const cards=[],packName=bulk?'Tüm paketlerim':groups[0].name;
   const prompt=bulk?'Tüm paketlerim · '+groups.length+' tür. Seçim paketleri hariç.':packName;
-  if(!confirm(prompt+'\nAçılacak adet '+total+'. Kopyalar takas durumuna göre taşınacak. Paket açma geri alınamaz. Devam edilsin mi?')){
+  if(!confirm(prompt+'\nAçılacak adet '+total+(transfer.checked?' · Tüm satılabilir oyuncular transfer listesine gider.':'')+'. Kopyalar takas durumuna göre taşınacak. Paket açma geri alınamaz. Devam edilsin mi?')){
    status.textContent='İptal edildi. Paket açılmadı.';return;
   }
   let index=0,remaining=groups[0].count;

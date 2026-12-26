@@ -65,14 +65,56 @@ function preview(runtime,s){
   }
  };
 }
-function create(runtime,{getChallenge,playableSlots,makeEngine,observe,pause,parseRules,now=()=>Date.now()}){
+function create(runtime,{getChallenge,playableSlots,makeEngine,planScore,observe,pause,parseRules,now=()=>Date.now()}){
  let session=null,child=null,stopped=false,sequence=0;
  const fail=status=>{throw Error(status);};
  function repeatable(c,set){
   return c.repeatable===true||((set.isRepeatable===true||set.repeatable===true)&&(set.challengesCount??set.getChallenges?.()?.length)===1);
  }
+ function remaining(set){
+  if(!set?.isFavourite||set.hasExpired?.()||set.isComplete?.())return 0;
+  if(!set.isRepeatable)return 1;
+  if(!set.isLimitedRepeatable)return 100;
+  const n=set.getRepeatsRemaining?.();
+  return Number.isSafeInteger(n)?Math.max(0,Math.min(100,n)):0;
+ }
+ async function favorites({setId}={}){
+  if(session)return {status:'execution-busy'};
+  stopped=false;
+  try{
+   const sbc=runtime.services.SBC,repo=sbc.repository;
+   if(!repo?.getSets)return {status:'favorites-unavailable'};
+   if(!setId||!repo.getSetById(Number(setId))||sbc.isCacheExpired?.()){
+    await observe(sbc.requestSets(),'repeat-sets');
+   }
+   if(stopped)fail('cancelled');
+   if(!setId){
+    const sets=Array.from(repo.getSets()).filter(s=>s.isFavourite===true).map(s=>({
+     setId:String(s.id),title:String(s.name||s.id),limit:remaining(s),size:s.challengesCount,score:s.scoreRequirement||0,
+     unlimited:s.isRepeatable===true&&!s.isLimitedRepeatable
+    }));
+    return {status:'favorites-ready',sets};
+   }
+   const set=repo.getSetById(Number(setId));
+   if(!remaining(set))fail('repeat-limit-reached');
+   await observe(sbc.requestChallengesForSet(set),'repeat-refresh');
+   if(stopped)fail('cancelled');
+   const list=set.getChallenges(),policy=runtime.FCSBCClubPolicy||globalThis.FCSBCClubPolicy||(typeof require==='function'?require('./club-policy.js'):null);
+   if(!Array.isArray(list)||!list.length||list.length!==set.challengesCount||
+    new Set(list.map(c=>String(c.id))).size!==list.length||list.some(c=>!c.id||String(c.setId)!==String(setId)||typeof c.isCompleted!=='function'))fail('favorites-unavailable');
+   return {status:'favorites-ready',limit:remaining(set),tasks:list.map(c=>({
+    challengeId:String(c.id),title:String(c.name||set.name),completed:c.isCompleted()===true,score:c.scoreRequirement||0,totw:policy.totwCount(c)
+   }))};
+  }catch(e){return {status:e.message};}
+ }
  function check(s,refreshing=false){
   if(stopped)fail('cancelled');
+  if(s.favorite){
+   const set=runtime.services.SBC.repository.getSetById(Number(s.setId));
+   if(session!==s||set!==s.set||!remaining(set)||set.getChallenge(Number(s.challengeId))!==s.challenge)fail('challenge-changed');
+   if(s.challenge.hasExpired?.()||s.challenge.isCompleted?.())fail('repeat-limit-reached');
+   return;
+  }
   const visible=getChallenge();
   if(session!==s||(!visible&&!s.completed)||(visible&&String(visible.id)!==s.challengeId))fail('challenge-changed');
   if(s.completed&&!refreshing&&String(runtime.services.SBC.repository.getSetById(Number(s.setId))?.id)!==s.setId)fail('challenge-changed');
@@ -81,18 +123,26 @@ function create(runtime,{getChallenge,playableSlots,makeEngine,observe,pause,par
  function state(s,status,extra={}){return {status,challengeId:s?.challengeId,requested:s?.count,completed:s?.completed||0,spent:s?.spent||0,...extra};}
  function start(request){
   if(session)return {status:'execution-busy'};
-  const c=getChallenge(),sbc=runtime.services?.SBC;
+  const sbc=runtime.services?.SBC,favorite=request.favoriteSetId!=null;
+  const selected=favorite?sbc?.repository?.getSetById(Number(request.favoriteSetId)):null;
+  const c=favorite?selected?.getChallenge(Number(request.challengeId)):getChallenge();
+  if(favorite&&(!remaining(selected)||request.count!==1||String(c?.setId)!==String(request.favoriteSetId)))return {status:'challenge-changed'};
   const details={expectedId:request.challengeId??null,visibleId:c?.id??null,stage:'before-solve'};
   if(!request.challengeId||!c)return {status:'repeat-screen-unavailable',details};
   if(String(c.id)!==String(request.challengeId))return {status:'challenge-changed',details};
   const set=sbc?.repository?.getSetById?.(c.setId);
-  if(!set||!repeatable(c,set))return {status:'repeat-not-supported'};
-  if(typeof sbc.submitChallenge!=='function'||typeof sbc.loadChallenge!=='function'||typeof sbc.requestChallengesForSet!=='function'||typeof set.getChallenge!=='function'||typeof c.canSubmit!=='function'||typeof runtime.services?.Chemistry?.isFeatureEnabled!=='function')return {status:'repeat-service-unavailable'};
+  if(!set||(favorite?set!==selected:!repeatable(c,set)))return {status:'repeat-not-supported'};
+  const score=c.scoreRequirement||0;
+  if(score){
+   if(!favorite||!Number.isSafeInteger(score)||score<1||request.approvedScore!==score||request.sourceMode!=='club'||request.totwApproval)return {status:'score-approval-required'};
+   if(!planScore||!runtime.UTOneClickSBCWorkAreaViewModel||!sbc.submitOneClickChallenge)return {status:'score-unavailable'};
+  }else if(request.approvedScore)return {status:'challenge-changed'};
+  else if(typeof sbc.submitChallenge!=='function'||typeof sbc.loadChallenge!=='function'||typeof sbc.requestChallengesForSet!=='function'||typeof set.getChallenge!=='function'||typeof c.canSubmit!=='function'||typeof runtime.services?.Chemistry?.isFeatureEnabled!=='function')return {status:'repeat-service-unavailable'};
   if(!Number.isSafeInteger(request.count)||request.count<1||request.count>100)return {status:'repeat-count-invalid'};
   const clubOnly=request.sourceMode==='club';
   if(!clubOnly&&(!Number.isSafeInteger(request.budget)||request.budget<1||!Number.isSafeInteger(request.cap)||request.cap<1))return {status:'budget-required'};
   stopped=false;
-  session={totwApproval:request.totwApproval,setId:String(set.id),token:String(++sequence)+'-'+now(),challengeId:String(c.id),challenge:c,set,count:request.count,completed:0,spent:0,budget:clubOnly?0:request.budget,cap:clubOnly?1:request.cap,clubOnly,policy:JSON.stringify(request.clubPolicy||{}),used:new Set(),excluded:(request.excludedItemIds||[]).map(String)};
+  session={favorite,score,totwApproval:request.totwApproval,setId:String(set.id),token:String(++sequence)+'-'+now(),challengeId:String(c.id),challenge:c,set,count:request.count,completed:0,spent:0,budget:clubOnly?0:request.budget,cap:clubOnly?1:request.cap,clubOnly,policy:JSON.stringify(request.clubPolicy||{}),used:new Set(),excluded:(request.excludedItemIds||[]).map(String)};
   return state(session,'repeat-ready',{repeatToken:session.token,title:String(c.name||'KKG')});
  }
  async function step(request){
@@ -126,6 +176,37 @@ function create(runtime,{getChallenge,playableSlots,makeEngine,observe,pause,par
    if(!refreshed||String(refreshed.id)!==s.challengeId||String(refreshed.setId)!==s.setId)fail('challenge-changed');
    if(s.completed&&!repeatable(refreshed,s.set))fail('repeat-not-supported');
    s.challenge=refreshed;
+   if((refreshed.scoreRequirement||0)!==s.score)fail('challenge-changed');
+   if(s.score){
+    stage='score-plan';
+    if(refreshed.hasNotStarted?.()){
+     await observe(sbc.initiateOneClickChallenge(refreshed),'score-start');check(s);
+    }
+    const Model=runtime.UTOneClickSBCWorkAreaViewModel;
+    const model=new Model(s.set,refreshed,runtime.services.Club);
+    const before=refreshed.submittedScore;
+    let plan;
+    try{
+     if(!Number.isSafeInteger(model._pageSize)||model._pageSize<1||model._pageSize>100||model.getChallenge()!==refreshed)fail('score-unavailable');
+     plan=await planScore(request,{model,check:()=>check(s),excluded:new Set(s.excluded)});
+     check(s);
+     if(plan.status!=='score-ready')fail(plan.status);
+     if(refreshed.submittedScore!==before||refreshed.scoreRequirement!==s.score)fail('challenge-changed');
+     const cards=plan.suggested,ids=cards.map(p=>Number(p.id));
+     plan.protection.refresh(cards);
+     if(!ids.length||ids.length>model._pageSize||ids.some(id=>!Number.isSafeInteger(id)||id<=0)||new Set(ids).size!==ids.length||
+        cards.some(p=>p.loans!==-1||p.isLocked?.()===true||!plan.protection.allows(p,'club')||!Number.isSafeInteger(p.sbsScore)||p.sbsScore<=0)||
+        cards.reduce((sum,p)=>sum+p.sbsScore,0)!==plan.points||before+plan.points<s.score)fail('club-policy-changed');
+     check(s);stage='score-submit';submissionStarted=true;
+     const result=await observe(sbc.submitOneClickChallenge(refreshed,s.set,ids),'submit');
+     const data=result?.data;
+     if(data?.challengeCompleted!==true||String(data.challengeId)!==s.challengeId||String(data.setId)!==s.setId)
+      return stop(s,'submit-outcome-unknown',{stage,reconciliationRequired:true});
+     submitted=true;s.completed++;
+     execution={usedItemIds:ids.map(String),spent:0,points:plan.points,previous:before,target:s.score};
+     return stop(s,'repeat-complete',{submitted:true,execution,transition});
+    }finally{try{model.dealloc?.();}catch{}}
+   }
    stage='load-squad';
    await observe(runtime.services.SBC.loadChallenge(s.challenge),'repeat-load');check(s);
    if(s.challenge.isCompleted?.()===true)fail('repeat-limit-reached');
@@ -151,7 +232,7 @@ function create(runtime,{getChallenge,playableSlots,makeEngine,observe,pause,par
    s.spent+=Number.isSafeInteger(execution.spent)?execution.spent:0;
    if(execution.status!=='squad-saved')return stop(s,execution.status,{execution,reconciliationRequired:execution.status==='purchase-outcome-unknown'||execution.purchases?.some(p=>!p.moved)===true});
    check(s);
-   try{display=preview(runtime,s);}catch{}
+   try{if(!s.favorite)display=preview(runtime,s);}catch{}
    if(display){await pause(1500);check(s);}
    if(s.challenge.canSubmit()!==true||s.challenge.meetsRequirements()!==true)fail('ea-requirements-failed');
    // Refresh protection immediately before consuming the saved squad.
@@ -204,7 +285,7 @@ function create(runtime,{getChallenge,playableSlots,makeEngine,observe,pause,par
  }
  function stop(s,status,extra){session=null;return state(s,status,extra);}
  function cancel(){stopped=true;child?.cancel();session=null;return {status:'cancelled'};}
- return {start,step,cancel};
+ return {start,step,cancel,favorites};
 }
 const api={create};if(typeof module!=='undefined')module.exports=api;else globalThis.FCSBCRepeat=api;
 })();
