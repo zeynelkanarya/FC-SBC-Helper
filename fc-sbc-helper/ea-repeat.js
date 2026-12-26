@@ -65,6 +65,21 @@ function preview(runtime,s){
   }
  };
 }
+// EA may clear the squad and its item data when the submission succeeds.
+function snapshotPlayers(cards,purchases=[],score=false){
+ return cards.map(card=>{
+  const itemId=String(card.id);
+  try{
+   const data=card._staticData||{};
+   const name=data.commonName||data.name||card.commonName||card.name||
+    [data.firstName,data.lastName].filter(Boolean).join(' ')||'Kart #'+(card.definitionId||itemId);
+   const purchase=purchases.find(p=>String(p.itemId)===itemId);
+   return {itemId,name:String(name).slice(0,120),rating:card.rating??null,
+    source:purchase?'market':'club',price:purchase?.price??null,
+    points:score?card.sbsScore:null,totw:card.rareflag===3};
+  }catch{return {itemId,name:'Kart #'+itemId};}
+ });
+}
 function create(runtime,{getChallenge,playableSlots,makeEngine,planScore,observe,pause,parseRules,now=()=>Date.now()}){
  let session=null,child=null,stopped=false,sequence=0;
  const fail=status=>{throw Error(status);};
@@ -197,13 +212,14 @@ function create(runtime,{getChallenge,playableSlots,makeEngine,planScore,observe
      if(!ids.length||ids.length>model._pageSize||ids.some(id=>!Number.isSafeInteger(id)||id<=0)||new Set(ids).size!==ids.length||
         cards.some(p=>p.loans!==-1||p.isLocked?.()===true||!plan.protection.allows(p,'club')||!Number.isSafeInteger(p.sbsScore)||p.sbsScore<=0)||
         cards.reduce((sum,p)=>sum+p.sbsScore,0)!==plan.points||before+plan.points<s.score)fail('club-policy-changed');
+     const usedPlayers=snapshotPlayers(cards,[],true);
      check(s);stage='score-submit';submissionStarted=true;
      const result=await observe(sbc.submitOneClickChallenge(refreshed,s.set,ids),'submit');
      const data=result?.data;
      if(data?.challengeCompleted!==true||String(data.challengeId)!==s.challengeId||String(data.setId)!==s.setId)
       return stop(s,'submit-outcome-unknown',{stage,reconciliationRequired:true});
      submitted=true;s.completed++;
-     execution={usedItemIds:ids.map(String),spent:0,points:plan.points,previous:before,target:s.score};
+     execution={usedPlayers,usedItemIds:ids.map(String),spent:0,points:plan.points,previous:before,target:s.score};
      return stop(s,'repeat-complete',{submitted:true,execution,transition});
     }finally{try{model.dealloc?.();}catch{}}
    }
@@ -255,6 +271,7 @@ function create(runtime,{getChallenge,playableSlots,makeEngine,planScore,observe
    const purchased=new Set((execution.purchases||[]).map(p=>String(p.itemId)));
    const blocked=actual.filter(p=>!protection.allows(p,purchased.has(String(p.id))?'market':'club'));
    if(blocked.length)return stop(s,'club-policy-changed',{execution,submitted:false,details:{...details,blocked:blocked.map(p=>({id:String(p.id),rating:p.rating,source:purchased.has(String(p.id))?'market':'club'}))}});
+   const usedPlayers=snapshotPlayers(actual,execution.purchases);
    check(s);stage='submit';submissionStarted=true;
    try{display?.sending();}catch{}
    try{
@@ -274,7 +291,7 @@ function create(runtime,{getChallenge,playableSlots,makeEngine,planScore,observe
    }
    submitted=true;s.completed++;for(const id of used)s.used.add(id);
    try{display?.confirmed();}catch{}display=null;
-   const result=state(s,s.completed===s.count?'repeat-complete':'repeat-submitted',{submitted:true,execution,transition});
+   const result=state(s,s.completed===s.count?'repeat-complete':'repeat-submitted',{submitted:true,execution:{...execution,usedPlayers},transition});
    if(s.completed===s.count)session=null;
    return result;
    }

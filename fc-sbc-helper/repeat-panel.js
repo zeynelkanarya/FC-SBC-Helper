@@ -78,6 +78,56 @@
  fav.append(reopen);root.append(dialog);
  dialog.style.cssText='width:min(540px,90vw);max-height:76vh;overflow:auto;background:#11202d;color:#fff;border:1px solid #54ebcb;border-radius:14px;padding:20px;font:14px/1.5 system-ui';
  reopen.onclick=()=>{if(!dialog.open)dialog.showModal();};
+ const repeatAgain=document.createElement('button');
+ repeatAgain.id='repeatPlayers';repeatAgain.hidden=true;repeatAgain.textContent='Son tekrarda kullanılan oyuncular';
+ $('#repeatReport').before(repeatAgain);
+ const repeatDialog=dialog.cloneNode(false);
+ root.append(repeatDialog);
+ repeatAgain.onclick=()=>{if(!repeatDialog.open)repeatDialog.showModal();};
+ function submissions(result,title,round){
+  return (result.iterations||[]).flatMap((step,index)=>{
+   if(!step.submitted||!['repeat-complete','repeat-submitted'].includes(step.status))return [];
+   const cards=step.execution?.usedPlayers||[];
+   return [{title,round:round??(index+1),cards}];
+  });
+ }
+ function appendPlayers(container,groups){
+  for(const group of groups){
+   const detail=document.createElement('details'),heading=document.createElement('summary');
+   detail.open=groups.length<=3||group===groups[0];
+   detail.style.cssText='margin-top:10px;padding:9px;background:#192f41;border-radius:8px';
+   heading.style.cssText='cursor:pointer;color:#bceee7;font-weight:600';
+   heading.textContent=group.round+'. tur · '+group.title+' · '+group.cards.length+' oyuncu';
+   detail.append(heading);
+   for(const card of group.cards){
+    const line=document.createElement('div'),rating=document.createElement('strong'),name=document.createElement('span'),source=document.createElement('span');
+    line.style.cssText='display:grid;grid-template-columns:32px 1fr auto;gap:7px;padding:7px 0;border-top:1px solid #344b5c;align-items:center';
+    rating.style.color='#ffda8a';rating.textContent=card.rating??'–';
+    name.textContent=card.name+(card.totw?' · TOTW':'')+(card.points?' · '+card.points+' puan':'');
+    source.style.cssText='color:#b9dad8;font-size:12px;text-align:right';
+    source.textContent=card.source==='market'?'Pazar'+(card.price?' · '+card.price.toLocaleString('tr-TR')+' coin':''):card.source==='club'?'Kulüp':'';
+    line.append(rating,name,source);detail.append(line);
+   }
+   container.append(detail);
+  }
+ }
+ function repeatSummary(result){
+  const groups=submissions(result,result.title||result.initialScreen?.title||'KKG');
+  if(!groups.length)return;
+  const header=document.createElement('h2'),close=document.createElement('button'),summary=document.createElement('p');
+  header.style.fontSize='18px';header.textContent='Tekrarlı KKG · Kullanılan oyuncular';
+  close.textContent='Kapat ×';close.style.float='right';close.onclick=()=>repeatDialog.close();
+  const count=groups.reduce((sum,g)=>sum+g.cards.length,0);
+  summary.textContent=result.completed+'/'+result.requested+' tur · '+count+' kart · '+result.spent.toLocaleString('tr-TR')+' coin';
+  repeatDialog.replaceChildren(close,header,summary);
+  if(result.status!=='repeat-complete'){
+   const warning=document.createElement('p');warning.style.color='#ffda8a';
+   warning.textContent=describe(result.status)+' Yalnızca doğrulanmış gönderimler listelendi.';
+   repeatDialog.append(warning);
+  }
+  appendPlayers(repeatDialog,groups);
+  repeatAgain.hidden=false;repeatAgain.onclick();
+ }
  function summarize(items,headline){
   const close=document.createElement('button'),title=document.createElement('h2'),summary=document.createElement('p');
   close.textContent='Kapat ×';close.style.float='right';close.onclick=()=>dialog.close();
@@ -94,6 +144,7 @@
    for(const error of item.errors){
     const line=document.createElement('div');line.textContent=error;row.append(line);
    }
+   appendPlayers(row,item.groups);
    dialog.append(row);
   }
   reopen.hidden=false;reopen.onclick();
@@ -112,7 +163,7 @@
   if(!club&&(!Number.isSafeInteger(budget)||budget<1||!Number.isSafeInteger(cap)||cap<1)){note.textContent=messages['budget-required'];return;}
   const controls=Array.from(root.querySelectorAll('button,input,select')).map(el=>[el,el.disabled]);
   controls.forEach(([el])=>el.disabled=true);stop.disabled=false;halt=false;
-  const items=selected.map(({set,num})=>({set,rounds:num.valueAsNumber,roundsDone:0,sent:0,cost:0,errors:[]}));
+  const items=selected.map(({set,num})=>({set,rounds:num.valueAsNumber,roundsDone:0,sent:0,cost:0,errors:[],groups:[]}));
   let active=null,declined=false,stopped='';
   let spent=0,done=0,total=0,where='',began=false;
   const guard=()=>{if(halt)throw Error('cancelled');};
@@ -166,6 +217,7 @@
       const result=await runner.run({approvedScore:task.score||undefined,favoriteSetId:set.setId,challengeId,count:1,
        sourceMode:task.score||club||spent>=budget?'club':sourceMode,budget:budget-spent,cap,
        excludedItemIds:[...excluded],totwApproval:totw?{challengeId,count:totw}:undefined});
+      item.groups.push(...submissions(result,task.title,round));
       spent+=result.spent||0;item.cost+=result.spent||0;
       done+=result.completed||0;item.sent+=result.completed||0;
       for(const step of result.iterations||[])for(const id of step.execution?.usedItemIds||[])excluded.add(String(id));
@@ -201,9 +253,10 @@
  $('#repeatStart').onclick=async()=>{
   if(runner.running)return;
   if(['#eaRun','#batchStart','#batchQueueStart'].some(s=>root.querySelector(s)?.disabled)){$('#repeatStatus').textContent=messages['execution-busy'];return;}
-  const controls=[...root.querySelectorAll('button,input,select')].filter(el=>!box.contains(el));
+  const controls=[...root.querySelectorAll('button,input,select')].filter(el=>!box.contains(el)||fav.contains(el)||el===repeatAgain);
   const states=controls.map(el=>el.disabled);controls.forEach(el=>el.disabled=true);
   $('#repeatStart').disabled=true;$('#repeatCount').disabled=true;$('#repeatStop').disabled=false;
+  let completedRun;
   try{
    const snap=await send('status');
    let totwApproval;
@@ -216,9 +269,11 @@
    }
    const settings=await chrome.storage.local.get('inventoryV7');
    const result=await runner.run({totwApproval,initialScreen:{status:snap.status,challengeId:snap.challengeId??null,title:snap.title??null},challengeId:snap.challengeId,count:Number($('#repeatCount').value),sourceMode:root.querySelector('#eaSourceMode')?.value||'auto',budget:Number(root.querySelector('#eaBudget')?.value),cap:Number(root.querySelector('#eaCap')?.value),excludedItemIds:(settings.inventoryV7?.records||[]).filter(p=>p.protection==='protected').map(p=>String(p.itemId))});
+   completedRun=result;
    if(!result.iterations)$('#repeatStatus').textContent=messages[result.status]||result.status;
   }catch(error){$('#repeatStatus').textContent='İşlem sonucu alınamadı: '+(error.message||'bağlantı hatası')+'. EA görevini kontrol et.';}
   finally{controls.forEach((el,i)=>el.disabled=globalThis.FCSBCRuntime?.alive?.()===false||states[i]);$('#repeatStart').disabled=false;$('#repeatCount').disabled=false;$('#repeatStop').disabled=true;}
+  if(completedRun)repeatSummary(completedRun);
  };
  $('#repeatStop').onclick=async()=>{try{await runner.cancel();$('#repeatStatus').textContent='Durdurma istendi; devam eden işlemin sonucu bekleniyor.';}catch{$('#repeatStatus').textContent='Durdurma yanıtı alınamadı. EA görevini kontrol et.';}};
  $('#repeatReport').onclick=()=>{if(!report)return;const blob=new Blob([JSON.stringify({...report,version:chrome.runtime.getManifest().version},null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='fc-tekrar-kkg.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
