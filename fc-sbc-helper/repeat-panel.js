@@ -50,6 +50,54 @@
   }catch(e){note.textContent='Favoriler okunamadı · '+e.message;}
   finally{load.disabled=false;}
  };
+ const reasons={
+  'no-native-candidate':'Şartları karşılayan kadro bulunamadı.',
+  'no-counts-candidate':'Uygun kadro bulunamadı.',
+  'no-executable-solution':'Uygulanabilir çözüm bulunamadı.',
+  'insufficient-eligible-cards':'Uygun kart sayısı yetersiz.',
+  'market-completion-not-found':'Eksik kartlar pazardan tamamlanamadı.',
+  'market-search-limit':'Pazar arama sınırına ulaşıldı.',
+  'search-limit':'Kadro arama sınırına ulaşıldı.',
+  'candidate-limit':'Aday kart sınırına ulaşıldı.',
+  'club-incomplete':'Kulübün tamamı okunamadı.',
+  'totw-missing':'Uygun TOTW kartı bulunamadı.',
+  'favorites-unavailable':'Görev bilgisi okunamadı.',
+  'ea-challenge-expired':'Görevin süresi doldu.',
+  'unparsed-requirements':'Görev şartları okunamadı.',
+  'club-player-count-unavailable':'Oyuncu sayısı okunamadı.',
+  'player-count-required':'Oyuncu sayısı belirlenemedi.',
+  'score-insufficient':messages['score-insufficient'],
+  'score-unavailable':messages['score-unavailable'],
+  'repeat-limit-reached':messages['repeat-limit-reached'],
+  'over-budget':'Bütçe bu çözüm için yetersiz.'
+ };
+ const describe=code=>reasons[code]||messages[code]||code;
+ const canSkip=code=>Object.hasOwn(reasons,code);
+ const reopen=document.createElement('button'),dialog=document.createElement('dialog');
+ reopen.textContent='Son favori sonuçlarını göster';reopen.hidden=true;
+ fav.append(reopen);root.append(dialog);
+ dialog.style.cssText='width:min(540px,90vw);max-height:76vh;overflow:auto;background:#11202d;color:#fff;border:1px solid #54ebcb;border-radius:14px;padding:20px;font:14px/1.5 system-ui';
+ reopen.onclick=()=>{if(!dialog.open)dialog.showModal();};
+ function summarize(items,headline){
+  const close=document.createElement('button'),title=document.createElement('h2'),summary=document.createElement('p');
+  close.textContent='Kapat ×';close.style.float='right';close.onclick=()=>dialog.close();
+  title.textContent='Favori KKG sonuçları';title.style.fontSize='18px';summary.textContent=headline;
+  dialog.replaceChildren(close,title,summary);
+  for(const item of items){
+   const row=document.createElement('div'),name=document.createElement('strong');
+   row.style.cssText='border-top:1px solid #395060;padding:10px 0;overflow-wrap:anywhere';
+   const complete=item.roundsDone===item.rounds;
+   name.style.color=complete?'#54ebcb':item.sent?'#ffda8a':'#ffaaa6';
+   const label=complete?'Tamamlandı':item.sent?'Kısmen tamamlandı':item.errors.length?'Tamamlanamadı':'Başlamadı';
+   name.textContent=item.set.title+' · '+label;
+   row.append(name,document.createElement('br'),document.createTextNode(item.roundsDone+'/'+item.rounds+' tur · '+item.sent+' gönderim · '+item.cost+' coin'));
+   for(const error of item.errors){
+    const line=document.createElement('div');line.textContent=error;row.append(line);
+   }
+   dialog.append(row);
+  }
+  reopen.hidden=false;reopen.onclick();
+ }
  stop.onclick=async()=>{
   halt=true;stop.disabled=true;note.textContent='Durduruluyor…';
   if(runner.running)try{await runner.cancel();}catch{}
@@ -64,59 +112,88 @@
   if(!club&&(!Number.isSafeInteger(budget)||budget<1||!Number.isSafeInteger(cap)||cap<1)){note.textContent=messages['budget-required'];return;}
   const controls=Array.from(root.querySelectorAll('button,input,select')).map(el=>[el,el.disabled]);
   controls.forEach(([el])=>el.disabled=true);stop.disabled=false;halt=false;
+  const items=selected.map(({set,num})=>({set,rounds:num.valueAsNumber,roundsDone:0,sent:0,cost:0,errors:[]}));
+  let active=null,declined=false,stopped='';
   let spent=0,done=0,total=0,where='',began=false;
   const guard=()=>{if(halt)throw Error('cancelled');};
   try{
    const plan=[];
-   for(const {set,num} of selected){
-    guard();where=set.title;note.textContent='Kontrol ediliyor · '+where;
+   for(const item of items){
+    const {set,rounds}=item;
+    if(item!==items[0])await delay();
+    active=item;
+    where=set.title;guard();note.textContent='Kontrol ediliyor · '+where;
     const info=await send('favorites',{setId:set.setId});guard();
-    if(!info.tasks)throw Error(info.status);
-    if(info.tasks.some(t=>t.score)&&!scores.checked)throw Error('score-approval-required');
-    const rounds=num.valueAsNumber;
-    if(rounds>info.limit)throw Error('repeat-limit-reached');
-    const tasks=info.tasks.filter(t=>!t.completed);
-    if(!tasks.length)throw Error('repeat-limit-reached');
+    const tasks=info.tasks?.filter(t=>!t.completed);
+    const problem=!info.tasks?(info.status||'repeat-response-unknown'):info.tasks.some(t=>t.score)&&!scores.checked?'score-approval-required':
+     rounds>info.limit||!tasks.length?'repeat-limit-reached':null;
+    if(problem){
+     if(!canSkip(problem)&&problem!=='score-approval-required')throw Error(problem);
+     item.errors.push(describe(problem));continue;
+    }
     const count=tasks.length+(rounds-1)*info.tasks.length;
     const totw=info.tasks.reduce((n,t)=>n+t.totw*(rounds-Number(t.completed)),0);
-    total+=count;plan.push({set,rounds,tasks,full:info.tasks,totw});
-    if(plan.length<selected.length)await delay();
+    total+=count;Object.assign(item,{tasks,full:info.tasks,totw});plan.push(item);
    }
-   guard();
+   active=null;guard();
+   if(!plan.length)return;
    const summary=plan.map(x=>x.set.title+' × '+x.rounds+(x.full.some(t=>t.score)?' · puanlı, yalnız kulüp':'')+(x.totw?' · '+x.totw+' TOTW':'')).join('\n');
-   if(!confirm(summary+'\n\n'+total+' kadro gönderilecek. '+(club?'Yalnız kulüp, alış yok.':'Tüm görevler için en fazla '+budget+' coin, kart başına '+cap+' coin.')+' Kart koruma ayarların geçerlidir. Kartlar tüketilir. Geri alınamaz. Ödül paketleri açılmaz. Onaylıyor musun?')){note.textContent='İptal edildi.';return;}
+   if(!confirm(summary+(items.length>plan.length?'\nÖn kontrolde atlanan görev sayısı '+(items.length-plan.length):'')+'\n\n'+total+' kadro planlandı. Çözülemeyen kadrolar atlanır. '+(club?'Yalnız kulüp, alış yok.':'Tüm görevler için en fazla '+budget+' coin, kart başına '+cap+' coin.')+' Kart koruma ayarların geçerlidir. Kartlar tüketilir. Geri alınamaz. Ödül paketleri açılmaz. Onaylıyor musun?')){declined=true;note.textContent='İptal edildi.';return;}
    began=true;
    const settings=await chrome.storage.local.get('inventoryV7');
    const excluded=new Set((settings.inventoryV7?.records||[]).filter(p=>p.protection==='protected').map(p=>String(p.itemId)));
-   for(const {set,rounds,tasks,full} of plan){
+   let attempted=false;
+   for(const item of plan){
+    const {set,rounds,tasks,full}=item;
+    active=item;
     for(let round=1;round<=rounds;round++){
      for(const task of round===1?tasks:full){
-      if(done){
-       await delay();guard();
-       const fresh=await send('favorites',{setId:set.setId});guard();
-       if(!fresh.tasks)throw Error(fresh.status);
-       const next=fresh.tasks.find(t=>t.challengeId===task.challengeId);
-       if(!next||next.completed||next.totw!==task.totw||next.score!==task.score)throw Error('challenge-changed');
-      }
       guard();
-      where=set.title+' · '+round+'/'+rounds+' · '+task.title;
-      note.textContent=done+'/'+total+' gönderildi · '+where;
+      where=round+'. tur · '+task.title;
+      note.textContent=done+'/'+total+' gönderildi · '+set.title+' · '+where;
+      if(attempted)await delay();
+      attempted=true;guard();
+      const fresh=await send('favorites',{setId:set.setId});guard();
+      if(!fresh.tasks){
+       if(!canSkip(fresh.status))throw Error(fresh.status);
+       item.errors.push(where+' · '+describe(fresh.status));break;
+      }
+      const next=fresh.tasks.find(t=>t.challengeId===task.challengeId);
+      if(!next||next.completed||next.totw!==task.totw||next.score!==task.score){
+       item.errors.push(where+' · Görev değişti veya zaten tamamlandı.');continue;
+      }
       const {challengeId,totw}=task;
       const result=await runner.run({approvedScore:task.score||undefined,favoriteSetId:set.setId,challengeId,count:1,
        sourceMode:task.score||club||spent>=budget?'club':sourceMode,budget:budget-spent,cap,
        excludedItemIds:[...excluded],totwApproval:totw?{challengeId,count:totw}:undefined});
-      spent+=result.spent||0;done+=result.completed||0;
+      spent+=result.spent||0;item.cost+=result.spent||0;
+      done+=result.completed||0;item.sent+=result.completed||0;
       for(const step of result.iterations||[])for(const id of step.execution?.usedItemIds||[])excluded.add(String(id));
-      if(result.status!=='repeat-complete')throw Error(result.status);
-      guard();
+      if(result.status!=='repeat-complete'){
+       const unsafe=result.iterations?.some(step=>step.reconciliationRequired||step.execution||step.submitted||
+        step.transition?.conflicts?.length||step.quote?.plans?.some(p=>/reject|timeout|unknown/.test(p.reason||'')));
+       if(unsafe||result.spent||result.completed||!canSkip(result.status))throw Error(result.status);
+       item.errors.push(where+' · '+describe(result.status));
+      }
      }
+     if(item.errors.length)break;
+     item.roundsDone++;
     }
+    active=null;
    }
-   note.textContent=done+'/'+total+' kadro gönderildi · '+spent+' coin. Ödüller için Paketlerim’i kontrol et.';
-  }catch(e){note.textContent=done+' gönderildi · '+spent+' coin · '+where+' · '+(messages[e.message]||e.message)+'. Listeyi yenilemeden önce EA durumunu kontrol et.';}
-  finally{
+  }catch(e){
+   stopped=describe(e.message);
+   if(active)active.errors.push(where+' · '+stopped);
+  }finally{
    controls.forEach(([el,state])=>el.disabled=state);stop.disabled=true;
    if(began){showSets([]);$('#repeatReport').disabled=!report;}
+   if(!declined){
+    const complete=items.filter(item=>item.roundsDone===item.rounds).length;
+    const headline=done+'/'+total+' kadro gönderildi · '+complete+'/'+items.length+' favori tamamlandı · '+spent+' coin.'+
+     (stopped?' Sıra durdu. '+stopped:'');
+    note.textContent=headline;
+    summarize(items,headline);
+   }
   }
  };
  const runner=globalThis.FCSBCRepeatRunner.create({send,onProgress:value=>{report=structuredClone(value);$('#repeatStatus').textContent=value.completed+'/'+value.requested+' gönderim · '+value.spent+' coin · '+(messages[value.status]||'İşlem durumu: '+value.status)+'.';$('#repeatReport').disabled=false;}});
