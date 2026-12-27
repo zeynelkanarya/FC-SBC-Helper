@@ -1,4 +1,4 @@
-FC SBC Helper 0.27.7 | Bilgisayarda Chrome kurulumu
+FC SBC Helper 0.27.8 | Bilgisayarda Chrome kurulumu
 
 EA, oyun içi otomasyonu yasaklıyor. Hesap veya transfer pazarı erişimin kısıtlanabilir.
 https://help.ea.com/en/articles/ea-sports-fc/fc-rules/
@@ -37,3 +37,5 @@ Pazar takibi · 1 kart al bölümünde oyuncu ara, doğru sürümü seç ve en y
 Pazar takibinde kart görünümü Holografik veya Holografik olmayan olarak gösterilir. Görünümü doğrulanamayan kart seçilemez.
 
 Pazar takibi için Arama aralığı (saniye) alanına 2,5 gibi pozitif bir süre gir. İlk kontrol hemen yapılır, sonraki bekleme her yanıttan sonra başlar. Pazar sorguları arasında en az 1,2 saniye kalır. Sayfa yenilendiğinde varsayılan 10 saniyeye döner. KKG süreleri değişmez.
+
+Tekrarlı ve favori KKG’lerde kadro kaydı reddedilirse kulüp yeniden kontrol edilir. Geçersiz kart saptanırsa yalnızca kulüpten bir kez daha çözüm aranır. Favorilerde güvenli kayıt retleri atlanır. Tekrar raporunda EA kodları ve kulüp kontrolü bulunur.

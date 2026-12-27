@@ -205,7 +205,15 @@ function create(runtime,{now=()=>Date.now(),pause=ms=>new Promise(r=>setTimeout(
  function club(){return values(runtime.repositories?.Item?.club?.items).filter(p=>p?.type==='player');}
  function eligible(p,source='auto',activePolicy=policy){try{return p?.type==='player'&&id(p.id)&&id(p.definitionId)&&!excluded.has(String(p.id))&&(!activePolicy||activePolicy.allows(p,source))&&p.concept!==true&&p.loans===-1&&(typeof p.isLocked==='function'?p.isLocked()!==true:p.isLocked!==true)&&p.isActiveInAcademy?.()!==true&&p.isActiveInTimedEvolution?.()!==true;}catch{return false;}}
  function snapshot({includeClubPolicyPlayers=false}={}){const c=challenge(),item=runtime.services?.Item,sbc=runtime.services?.SBC;return {totwRequired:policyApi()?.totwCount?.(c)||0,status:c?'ea-challenge-ready':'ea-challenge-unavailable',challengeId:id(c?.id),requiredPlayers:c?.squad?.getNumOfRequiredPlayers?.()??null,title:typeof c?.name==='string'?c.name.slice(0,120):null,formation:c?.squad?.getFormation?.()?.name||null,clubPlayers:club().length,requirements:(c?.eligibilityRequirements||[]).slice(0,40).map(r=>({scope:Number.isInteger(r.scope)?r.scope:null,count:Number.isInteger(r.count)?r.count:null,values:Object.entries(r.kvPairs?._collection||{}).slice(0,10).map(([key,value])=>({key:String(key).slice(0,40),values:Array.isArray(value)?value.filter(v=>Number.isSafeInteger(v)).slice(0,30):[]}))})),capabilities:{market:typeof item?.searchTransferMarket==='function'&&typeof runtime.UTSearchCriteriaDTO==='function',purchase:typeof item?.bid==='function'&&typeof item?.move==='function'&&runtime.ItemPile?.CLUB!=null,fill:typeof c?.squad?.setPlayers==='function'&&typeof c?.squad?.removeAllItems==='function'&&typeof c?.meetsRequirements==='function'&&typeof sbc?.saveChallenge==='function'},stage,busy,...(includeClubPolicyPlayers?{clubPolicyPlayers:club().filter(p=>id(p.id)&&Number.isInteger(p.rating)).slice(0,5000).map(p=>({itemId:String(p.id),rating:p.rating,name:String(p._staticData?.commonName||p._staticData?.name||p.commonName||p.name||'Oyuncu').slice(0,100)}))}:{})};}
- function observe(observable,label){return new Promise((resolve,reject)=>{const ctx={};let settled=false;const finish=(error,result)=>{if(settled)return;settled=true;clearTimeout(timer);try{observable?.unobserve?.(ctx);}catch{}if(error)reject(error);else resolve(result);};const timer=setTimeout(()=>finish(Error(label+'-timeout')),timeout);try{if(typeof observable?.observe!=='function')throw Error(label+'-unavailable');observable.observe(ctx,(_sender,result)=>{if(result?.success!==true){const error=Error(label+'-rejected');error.definitive=result?.success===false;error.diagnostics={success:typeof result?.success==='boolean'?result.success:null};for(const [key,value] of Object.entries({status:result?.status,errorCode:result?.error?.code??result?.errorCode,code:result?.code})){if(Number.isSafeInteger(value)||(typeof value==='string'&&/^[a-zA-Z0-9_.-]{1,64}$/.test(value)))error.diagnostics[key]=value;}if(label==='submit'&&Number(result?.status)===409&&Array.isArray(result?.data?.itemViolations)){
+ function observe(observable,label){return new Promise((resolve,reject)=>{const ctx={};let settled=false;const finish=(error,result)=>{if(settled)return;settled=true;clearTimeout(timer);try{observable?.unobserve?.(ctx);}catch{}if(error)reject(error);else resolve(result);};const timer=setTimeout(()=>finish(Error(label+'-timeout')),timeout);try{if(typeof observable?.observe!=='function')throw Error(label+'-unavailable');observable.observe(ctx,(_sender,result)=>{if(result?.success!==true){const error=Error(label+'-rejected');error.definitive=result?.success===false;error.diagnostics={success:typeof result?.success==='boolean'?result.success:null};for(const [key,value] of Object.entries({status:result?.status,errorCode:result?.error?.code??result?.errorCode,code:result?.code})){if(Number.isSafeInteger(value)||(typeof value==='string'&&/^[a-zA-Z0-9_.-]{1,64}$/.test(value)))error.diagnostics[key]=value;}if(label==='save'){
+ const data=result?.data??result?.response;
+ for(const [key,value] of Object.entries({status:result?.status??data?.status,errorCode:result?.error?.code??data?.error?.code??data?.errorCode,code:result?.code??data?.code,reason:result?.error?.reason??data?.reason})){
+  if(Number.isSafeInteger(value)||(typeof value==='string'&&/^[a-zA-Z0-9_.-]{1,64}$/.test(value)))error.diagnostics[key]=value;
+ }
+ const violations=[data?.itemViolations,result?.error?.itemViolations,data?.error?.itemViolations].filter(Array.isArray).flat();
+ error.diagnostics.conflictingItemIds=[...new Set(violations.flatMap(v=>Array.isArray(v?.itemIds)?v.itemIds.map(id).filter(Boolean):[]))].slice(0,100);
+}
+if(label==='submit'&&Number(result?.status)===409&&Array.isArray(result?.data?.itemViolations)){
  const violations=result.data.itemViolations;
  error.diagnostics.conflictingItemIds=[...new Set(violations.flatMap(v=>Array.isArray(v?.itemIds)?v.itemIds.map(id).filter(Boolean):[]))].slice(0,100);
 }
@@ -455,6 +463,35 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
    return {status:best?'execution-ready':'no-executable-solution',token:prepared?.token||null,challengeId:String(c.id),clubPlayers:available.length,clubComplete:!available.partial,clubRead:available.partial,selectedSlots:best?best.lines.map((line,slot)=>({slot,resourceId:line.resourceId,rating:line.item.rating,...(line.owned?{itemId:String(line.item.id)}:{})})):[],ownedItemIds:best?best.lines.filter(l=>l.owned).map(l=>String(l.item.id)):[],clubPolicy:policy?.settings||null,plans:plans.map(p=>({solutionId:p.solutionId,name:p.name,replacements:p.replacements,cost:p.cost,owned:p.lines.filter(l=>l.owned).length,missing:p.lines.filter(l=>!l.owned).length,reason:p.reason,failure:p.failure,cards:p.reason?[]:p.lines.map(({item,owned,price,resourceId})=>({name:String(item._staticData?.commonName||item._staticData?.name||item.commonName||item.name||resourceId).slice(0,100),rating:item.rating,owned,price:price??null,eaAverage:item.isTradeable?.()===false?0:item.getMarketAverage?.()||null})),purchases:p.lines.filter(l=>!l.owned).map(l=>({resourceId:l.resourceId,name:String(l.item._staticData?.commonName||l.item._staticData?.name||l.item.commonName||l.item.name||l.resourceId).slice(0,100),price:l.price}))})),selectedSolutionId:best?.solutionId||null};
   }catch(error){return {status:error.message,market:lastSearch,...(error.clubRead?{clubRead:error.clubRead}:{})};}finally{if(policy?.totw)policy=null;busy=false;stage='idle';}
  }
+ async function recheckSave(c,plan,actual,error){
+  const response=error.diagnostics||{};
+  const attempted=actual.map(p=>({itemId:String(p.id),resourceId:String(p.definitionId)}));
+  const recovery={attempted,invalidItemIds:[],checked:false};
+  const status=Number(response.status);
+  if(!error.definitive||[401,403,429,458,459].includes(status)||status>=500)return recovery;
+  try{
+   await pause(900);
+   current(c.id);
+   if(signature(c)!==plan.signature)throw Error('squad-changed');
+   const roster=await loadClub(c.id,true,attempted.map(x=>x.itemId));
+   await refreshProtection(policy,roster);
+   current(c.id);
+   if(signature(c)!==plan.signature)throw Error('squad-changed');
+   const byId=new Map(roster.map(p=>[String(p.id),p]));
+   const conflicts=new Set(response.conflictingItemIds||[]);
+   const invalid=[];
+   for(const {itemId,resourceId} of attempted){
+    const p=byId.get(itemId);
+    const reason=conflicts.has(itemId)?'ea-conflict':!p?(roster.partial?null:'missing'):
+     String(p.definitionId)!==resourceId?'version-changed':!eligible(p,'club')?'not-eligible':null;
+    if(reason)invalid.push({itemId,reason});
+   }
+   Object.assign(recovery,{checked:true,scanned:roster.length,partial:!!roster.partial,invalid,invalidItemIds:invalid.map(x=>x.itemId)});
+  }catch(e){
+   recovery.error=e.message;recovery.response=e.diagnostics||null;
+  }
+  return recovery;
+ }
  async function execute(request){
   if(busy)return {status:'execution-busy'};const plan=prepared;prepared=null;
   if(!plan||request?.token!==plan.token||now()-plan.createdAt>30000)return {status:'quote-expired'};
@@ -467,9 +504,13 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
    const actual=[],freshClub=await loadClub(c.id,true,requiredIds);
    await confirmMissing(c,freshClub,plan.lines.map(l=>l.resourceId));
    await refreshProtection(policy,freshClub);current(c.id);freshClub.sort((a,b)=>(policy?.rank(a)||0)-(policy?.rank(b)||0));if(plan.lines.some(l=>!eligible(l.item)))throw Error('club-policy-changed');
+   const changed=plan.lines.filter(line=>line.owned&&!freshClub.some(p=>String(p.id)===String(line.item.id)&&String(p.definitionId)===line.resourceId&&eligible(p)));
+   if(changed.length){
+    if(repeatChild&&!freshClub.partial)failure={stage:'verify-club',recheck:{checked:true,invalidItemIds:changed.map(line=>String(line.item.id))}};
+    throw Error('club-item-changed');
+   }
    for(const line of plan.lines){
     const matches=freshClub.filter(p=>String(p.definitionId)===line.resourceId);
-    if(line.owned&&!matches.some(p=>String(p.id)===String(line.item.id)&&eligible(p)))throw Error('club-item-changed');
     if(freshClub.partial&&!line.owned&&matches.length&&!matches.some(p=>eligible(p)))throw Error('club-policy-changed');
    }
    for(const line of plan.lines){
@@ -484,7 +525,14 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
    }
    c=current(plan.challengeId);if(signature(c)!==plan.signature)throw Error('squad-changed');stage='filling-squad';if(actual.some(p=>!eligible(p)))throw Error('club-policy-changed');validate(c,actual);const {before,planned}=layout(c,actual);
    try{current(c.id);c.squad.removeAllItems();c.squad.setPlayers(planned,true);if(c.meetsRequirements()!==true)throw Error('ea-requirements-failed');await observe(runtime.services.SBC.saveChallenge(c),'save');saved=true;try{c.onDataChange?.notify?.({squad:c.squad});}catch{}}
-   catch(error){if(!saved){c.squad.removeAllItems();c.squad.setPlayers(before,true);}throw error;}
+   catch(error){
+    if(error.message==='save-rejected'||error.message==='save-timeout'){
+     failure={stage:'save',challengeId:String(c.id),response:error.diagnostics||null,definitiveRejection:error.definitive===true};
+    }
+    if(!saved){c.squad.removeAllItems();c.squad.setPlayers(before,true);}
+    if(repeatChild&&failure?.stage==='save'&&failure.definitiveRejection)failure.recheck=await recheckSave(c,plan,actual,error);
+    throw error;
+   }
    return {status:'squad-saved',challengeId:String(c.id),spent,purchases,usedItemIds:actual.map(item=>String(item.id)),submitted:false};
   }catch(error){return {status:uncertain?'purchase-outcome-unknown':error.message,spent,purchases,submitted:false,saved,...(error.clubRead?{clubRead:error.clubRead}:{}),...(failure?{failure}: {})};}finally{if(policy?.totw)policy=null;busy=false;stage='idle';}
  }

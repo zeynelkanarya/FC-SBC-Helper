@@ -51,6 +51,7 @@
   finally{load.disabled=false;}
  };
  const reasons={
+  'save-rejected':'EA kadroyu kaydetmeyi reddetti.',
   'no-native-candidate':'Şartları karşılayan kadro bulunamadı.',
   'no-counts-candidate':'Uygun kadro bulunamadı.',
   'no-executable-solution':'Uygulanabilir çözüm bulunamadı.',
@@ -164,6 +165,7 @@
   const controls=Array.from(root.querySelectorAll('button,input,select')).map(el=>[el,el.disabled]);
   controls.forEach(([el])=>el.disabled=true);stop.disabled=false;halt=false;
   const items=selected.map(({set,num})=>({set,rounds:num.valueAsNumber,roundsDone:0,sent:0,cost:0,errors:[],groups:[]}));
+  const history=[];
   let active=null,declined=false,stopped='';
   let spent=0,done=0,total=0,where='',began=false;
   const guard=()=>{if(halt)throw Error('cancelled');};
@@ -217,14 +219,29 @@
       const result=await runner.run({approvedScore:task.score||undefined,favoriteSetId:set.setId,challengeId,count:1,
        sourceMode:task.score||club||spent>=budget?'club':sourceMode,budget:budget-spent,cap,
        excludedItemIds:[...excluded],totwApproval:totw?{challengeId,count:totw}:undefined});
+      history.push({setId:set.setId,title:set.title,task:task.title,round,status:result.status,completed:result.completed,spent:result.spent,iterations:result.iterations});
+      for(const step of result.iterations||[]){
+       for(const rejection of step.transition?.saveRejections||[]){
+        for(const id of rejection.failure?.recheck?.invalidItemIds||[])excluded.add(String(id));
+       }
+      }
       item.groups.push(...submissions(result,task.title,round));
       spent+=result.spent||0;item.cost+=result.spent||0;
       done+=result.completed||0;item.sent+=result.completed||0;
       for(const step of result.iterations||[])for(const id of step.execution?.usedItemIds||[])excluded.add(String(id));
       if(result.status!=='repeat-complete'){
+       if(result.status==='save-rejected'){
+        const step=result.iterations?.at(-1);
+        if(!step?.canSkipSave||step.reconciliationRequired||step.submitted||result.completed)throw Error(result.status);
+        const response=step.response||{};
+        const codes=[response.status,response.errorCode??response.code].filter(v=>v!=null).join(' / ');
+        item.errors.push(where+' · '+describe(result.status)+(codes?' EA '+codes:''));
+        break;
+       }
        const unsafe=result.iterations?.some(step=>step.reconciliationRequired||step.execution||step.submitted||
         step.transition?.conflicts?.length||step.quote?.plans?.some(p=>/reject|timeout|unknown/.test(p.reason||'')));
-       if(unsafe||result.spent||result.completed||!canSkip(result.status))throw Error(result.status);
+       const repaired=result.iterations?.some(step=>step.transition?.saveRejections?.some(r=>r.retryClubOnly));
+       if(unsafe||(result.spent&&!repaired)||result.completed||!canSkip(result.status))throw Error(result.status);
        item.errors.push(where+' · '+describe(result.status));
       }
      }
@@ -238,7 +255,11 @@
    if(active)active.errors.push(where+' · '+stopped);
   }finally{
    controls.forEach(([el,state])=>el.disabled=state);stop.disabled=true;
-   if(began){showSets([]);$('#repeatReport').disabled=!report;}
+   if(began){
+    report={type:'favorite-execution',completed:done,requested:total,spent,stopped,history,
+     results:items.map(({set,rounds,roundsDone,sent,cost,errors})=>({setId:set.setId,title:set.title,rounds,roundsDone,sent,cost,errors}))};
+    showSets([]);$('#repeatReport').disabled=false;
+   }
    if(!declined){
     const complete=items.filter(item=>item.roundsDone===item.rounds).length;
     const headline=done+'/'+total+' kadro gönderildi · '+complete+'/'+items.length+' favori tamamlandı · '+spent+' coin.'+
@@ -276,5 +297,5 @@
   if(completedRun)repeatSummary(completedRun);
  };
  $('#repeatStop').onclick=async()=>{try{await runner.cancel();$('#repeatStatus').textContent='Durdurma istendi; devam eden işlemin sonucu bekleniyor.';}catch{$('#repeatStatus').textContent='Durdurma yanıtı alınamadı. EA görevini kontrol et.';}};
- $('#repeatReport').onclick=()=>{if(!report)return;const blob=new Blob([JSON.stringify({...report,version:chrome.runtime.getManifest().version},null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='fc-tekrar-kkg.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+ $('#repeatReport').onclick=()=>{if(!report)return;const blob=new Blob([JSON.stringify({...report,version:chrome.runtime.getManifest().version},null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=report.type==='favorite-execution'?'fc-favori-kkg.json':'fc-tekrar-kkg.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 })();

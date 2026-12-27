@@ -235,17 +235,41 @@ function create(runtime,{getChallenge,playableSlots,makeEngine,planScore,observe
    const text=(s.challenge.eligibilityRequirements||[]).map(r=>r.buildString?.()||'').join('\n');
    const parsed=parseRules(text);
    const requirements=[...(parsed?.requirements||[]).filter(r=>r.key!=='players'),{key:'players',operator:'exact',value:count}];
+   let repairing=false;
    for(let attempt=0;attempt<3;attempt++){
    check(s);stage='solve';submissionStarted=false;execution=null;
    const remaining=s.budget-s.spent;
-   if(!s.clubOnly&&remaining<=0)fail('over-budget');
-   const input={totwApproval:s.totwApproval,challengeId:s.challengeId,clubOnly:s.clubOnly,clubPolicy:request.clubPolicy,budget:s.clubOnly?1:remaining,cap:s.cap,excludedItemIds:[...s.excluded,...s.used]};
-   const solved=await child.solveClub({...input,requirements,nativeRules:true,marketCompletion:!s.clubOnly});check(s);
+   const clubOnly=s.clubOnly||repairing;
+   if(!clubOnly&&remaining<=0)fail('over-budget');
+   const input={totwApproval:s.totwApproval,challengeId:s.challengeId,clubOnly,clubPolicy:request.clubPolicy,budget:clubOnly?1:remaining,cap:s.cap,excludedItemIds:[...s.excluded,...s.used]};
+   const solved=await child.solveClub({...input,requirements,nativeRules:true,marketCompletion:!clubOnly});check(s);
    if(solved.status!=='club-solution-ready'||!solved.solution)return stop(s,solved.status,{solver:solved,transition});
    const quote=await child.prepare({...input,solutions:[solved.solution]});check(s);
    if(quote.status!=='execution-ready')return stop(s,quote.status,{quote,transition});
    execution=await child.execute({token:quote.token});
    s.spent+=Number.isSafeInteger(execution.spent)?execution.spent:0;
+   if(execution.status==='club-item-changed'&&execution.failure?.stage==='verify-club'){
+    const invalid=execution.failure.recheck.invalidItemIds;
+    transition.clubRecheck=execution.failure.recheck;
+    if(!repairing&&invalid.length&&attempt<2&&s.excluded.length+s.used.size+invalid.length<=10000){
+     check(s);s.excluded.push(...invalid);repairing=true;continue;
+    }
+   }
+   if(execution.status==='save-rejected'){
+    const failure=execution.failure,recheck=failure?.recheck;
+    const safe=failure?.definitiveRejection===true&&recheck?.checked===true&&execution.saved===false&&execution.submitted===false&&
+     !execution.purchases?.some(p=>p.moved!==true);
+    const rejected={attempt:attempt+1,failure,spent:execution.spent,purchases:execution.purchases};
+    (transition.saveRejections??=[]).push(rejected);
+    const invalid=(recheck?.invalidItemIds||[]).filter(id=>!s.excluded.includes(id));
+    if(safe&&!repairing&&invalid.length&&attempt<2&&s.excluded.length+s.used.size+invalid.length<=10000){
+     check(s);
+     s.excluded.push(...invalid);repairing=true;rejected.retryClubOnly=true;
+     continue;
+    }
+    return stop(s,'save-rejected',{stage:'save',transition,execution,response:failure?.response,submitted:false,
+     canSkipSave:safe,reconciliationRequired:!failure?.definitiveRejection||execution.purchases?.some(p=>!p.moved)===true});
+   }
    if(execution.status!=='squad-saved')return stop(s,execution.status,{execution,reconciliationRequired:execution.status==='purchase-outcome-unknown'||execution.purchases?.some(p=>!p.moved)===true});
    check(s);
    try{if(!s.favorite)display=preview(runtime,s);}catch{}
