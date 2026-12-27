@@ -18,10 +18,27 @@ const api={invalidated,message,alive,notice,watch,reloadText};if(typeof module!=
  const lookup=()=>chrome.runtime.sendMessage({type:'fc-sbc-account'}).catch(()=>null);
  let prefix,resolveReady;
  const ready=new Promise(resolve=>{resolveReady=resolve;});
+ let reading=true,notice;
+ function showReading(busy){
+  if(!ea)return;
+  reading=busy;
+  const panel=document.getElementById('fc-sbc-helper-panel');
+  if(!panel)return;
+  panel.inert=busy;
+  // Keep the status outside the inert panel so screen readers can announce it.
+  if(!busy){notice?.remove();notice=null;return;}
+  if(notice?.isConnected)return;
+  notice=document.createElement('div');
+  notice.id='fc-sbc-account-notice';
+  notice.style.cssText='position:fixed;top:16px;left:50%;transform:translateX(-50%);width:max-content;max-width:92vw;z-index:2147483647;pointer-events:none';
+  const root=notice.attachShadow({mode:'open'});
+  root.innerHTML='<style>div{padding:12px 18px;border:1px solid #4bd3c7;border-radius:10px;background:#101b29;color:#eef6ff;box-shadow:0 4px 16px #0005;font:14px/1.5 system-ui;text-align:center}strong{display:block;color:#65ecdd}</style><div role="status" aria-live="polite" aria-atomic="true"><strong>Hesap bilgileri okunuyor…</strong>FC SBC Helper tuşları hesap doğrulanınca açılacak.</div>';
+  document.documentElement.append(notice);
+ }
  async function check(){
   const value=await lookup();
   if(value==='changed'||prefix&&value&&prefix!==value){
-   if(ea)location.reload();
+   if(ea){showReading(true);location.reload();}
    return null;
   }
   if(typeof value!=='string'||!/^ea27:\d+:$/.test(value))return null;
@@ -36,8 +53,7 @@ const api={invalidated,message,alive,notice,watch,reloadText};if(typeof module!=
    if(output){output.textContent=message;document.querySelectorAll('button,input,select').forEach(el=>el.disabled=true);}
   }
   if(ea){
-   const panel=document.getElementById('fc-sbc-helper-panel');
-   if(panel)panel.inert=!current;
+   showReading(!current);
    if(chrome.runtime?.id)setTimeout(monitor,current?3500:1200);
   }
  }
@@ -71,6 +87,6 @@ const api={invalidated,message,alive,notice,watch,reloadText};if(typeof module!=
   });
   location.reload();
  }
- globalThis.FCSBCAccountStorage={get,set,changes,available,migrate};
+ globalThis.FCSBCAccountStorage={get,set,changes,available,migrate,panelReady:()=>showReading(reading)};
  monitor();
 })();
