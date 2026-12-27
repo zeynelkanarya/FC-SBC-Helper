@@ -20,6 +20,9 @@ chrome.runtime.onMessage.addListener((message,sender,sendResponse)=>{
   if(watchJob&&watchJob.tabId===tabId&&!['watch-stop','watch-tick','status'].includes(action)){sendResponse({status:'execution-busy'});return false;}
   const mutates=['watch-names','watch-versions','watch-start','watch-tick','favorites','pack-list','pack-open','repeat-start','repeat-step','score-select','score-preview','sale-preview','sale-list','batch-list','batch-context','batch-resolve','batch-fill','batch-prepare','batch-solve','prepare','execute','inspect','resolve','club-solve'].includes(action);if(mutates&&eaMutations.has(tabId)){sendResponse({status:'execution-busy'});return false;}if(mutates)eaMutations.add(tabId);
   (async()=>{
+   const scope=globalThis.fcAccountScope?await globalThis.fcAccountScope(sender):'';
+   if(scope===null)return {status:'account-unavailable'};
+   const readPolicy=async()=>({clubPolicyV1:(await chrome.storage.local.get(scope+'clubPolicyV1'))[scope+'clubPolicyV1']});
    if(action.startsWith('watch-')){
     const req=message.request||{},key=req.key,target={tabId,frameIds:[0]};
     const owner=()=>watchJob?.tabId===tabId&&watchJob.key===key;
@@ -61,14 +64,14 @@ chrome.runtime.onMessage.addListener((message,sender,sendResponse)=>{
     if(action==='batch-list'){if(eaBatchJobs.has(tabId))return {status:'execution-busy'};eaBatchJobs.set(tabId,String(++batchSequence)+'-'+Date.now());}
     else if(!eaBatchJobs.has(tabId)||message.request?.batchToken!==eaBatchJobs.get(tabId))return {status:'batch-session-expired'};
     try{
-     if(action==='batch-list'){const saved=await chrome.storage.local.get('clubPolicyV1');eaBatchPolicies.set(tabId,saved.clubPolicyV1||{});}
+     if(action==='batch-list'){const saved=await readPolicy();eaBatchPolicies.set(tabId,saved.clubPolicyV1||{});}
      await chrome.scripting.executeScript({target:{tabId,frameIds:[0]},world:'MAIN',files:['rules.js','identity-hint.js','solver.js','club-policy.js','ea-actions.js','ea-batch.js']});
      let request=message.request||{};if(['batch-prepare','batch-solve','batch-fill'].includes(action))request={...request,clubPolicy:eaBatchPolicies.get(tabId)||{}};
      const batchJournal='eaExecutionJournalV1:'+tabId;
      if(action==='batch-fill'){
       const existing=await chrome.storage.local.get(batchJournal);
       if(existing[batchJournal]?.state==='pending')return {status:'execution-reconciliation-required'};
-      const policy=await chrome.storage.local.get('clubPolicyV1');
+      const policy=await readPolicy();
       request={...request,clubPolicy:policy.clubPolicyV1||{}};
       await chrome.storage.local.set({[batchJournal]:{state:'pending',startedAt:new Date().toISOString()}});
      }
@@ -93,7 +96,7 @@ chrome.runtime.onMessage.addListener((message,sender,sendResponse)=>{
    }
    try{
     await chrome.scripting.executeScript({target:{tabId,frameIds:[0]},world:'MAIN',files:['rules.js','identity-hint.js','solver.js','club-policy.js','ea-actions.js','ea-repeat.js']});
-    let request=message.request||null;if(['repeat-start','repeat-step','prepare','club-solve','score-preview','score-select'].includes(action)){const savedPolicy=await chrome.storage.local.get('clubPolicyV1');request={...request,clubPolicy:savedPolicy.clubPolicyV1||{}};}
+    let request=message.request||null;if(['repeat-start','repeat-step','prepare','club-solve','score-preview','score-select'].includes(action)){const savedPolicy=await readPolicy();request={...request,clubPolicy:savedPolicy.clubPolicyV1||{}};}
     const [response]=await chrome.scripting.executeScript({target:{tabId,frameIds:[0]},world:'MAIN',func:(action,request)=>{
      const engine=globalThis.FCSBCEAAction;if(!engine)return {status:'ea-capability-unavailable'};
      if(action==='favorites')return engine.repeat('favorites',request);if(action==='repeat-start')return engine.repeat('start',request);if(action==='repeat-step')return engine.repeat('step',request);if(['sale-preview','sale-list'].includes(action))return engine.sale(action,request);if(action==='score-preview')return engine.scorePreview(request);if(action==='score-select')return engine.scoreSelect(request);if(action==='status')return engine.snapshot({includeClubPolicyPlayers:request?.includeClubPolicyPlayers===true});if(action==='cancel')return engine.cancel();if(action==='prepare')return engine.prepare(request);if(action==='execute')return engine.execute(request);if(action==='inspect')return engine.inspect(request);if(action==='resolve')return engine.resolveIdentities(request);if(action==='club-solve')return engine.solveClub(request);return {status:'invalid-execution-request'};

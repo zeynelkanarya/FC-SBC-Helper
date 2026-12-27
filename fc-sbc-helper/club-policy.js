@@ -17,9 +17,19 @@ function create(runtime,raw,totw=0){const settings=normalize(raw),protectedIds=n
   const counts=new Map();for(const p of players)counts.set(String(p.definitionId),(counts.get(String(p.definitionId))||0)+1);duplicates=new Set([...counts].filter(([,n])=>n>1).map(([id])=>id));
   if(settings.protectSquads){try{const persona=runtime.services.User.getUser().selectedPersona,group=runtime.repositories.Squad.squads.get(persona),active=runtime.services.Squad.activeSquad;if(!group||typeof group.values!=='function'||!group.get(active))throw Error();for(const squad of group.values()){if(typeof squad?.getPlayers!=='function')throw Error();const slots=squad.getPlayers();if(!Array.isArray(slots))throw Error();for(const slot of slots){const item=slot.getItem?.()||slot.item;if(item?.id)protectedIds.add(String(item.id));}}}catch{throw Error('club-squads-unavailable');}}
  }
- function allows(p,source='club'){if(source==='auto')source=clubIds.has(String(p.id))?'club':'market';if(protectedIds.has(String(p.id))||flag(p,'isFavorite')===true||flag(p,'isFavourite')===true)return false;if(!Number.isInteger(p.rating)||p.rating>(source==='market'?settings.maxMarketRating:settings.maxClubRating))return false;if(totw)return isTotw(p)||(flag(p,'isSpecial')===false&&[0,1].includes(p.rareflag));if(!settings.allowSpecial&&flag(p,'isSpecial')!==false)return false;return true;}
+ function reason(p,source='club'){
+  if(source==='auto')source=clubIds.has(String(p.id))?'club':'market';
+  if(protectedIds.has(String(p.id)))return settings.protectedItemIds.includes(String(p.id))?'Elle korundu':'Kadroda korunuyor';
+  if(flag(p,'isFavorite')===true||flag(p,'isFavourite')===true)return 'EA favorisi';
+  if(!Number.isInteger(p.rating))return 'Reyting okunamadı';
+  if(p.rating>(source==='market'?settings.maxMarketRating:settings.maxClubRating))return 'Reyting sınırı aşıldı';
+  if(totw)return isTotw(p)||(flag(p,'isSpecial')===false&&[0,1].includes(p.rareflag))?null:'TOTW veya standart kart değil';
+  if(!settings.allowSpecial&&flag(p,'isSpecial')!==false)return flag(p,'isSpecial')===true?'Özel kart korunuyor':'Kart türü doğrulanamadı';
+  return null;
+ }
+ function allows(p,source='club'){return !reason(p,source);}
  function rank(p){return (settings.preferDuplicates&&(flag(p,'isDuplicate')===true||duplicates.has(String(p.definitionId)))?0:2)+(settings.preferUntradeable&&(p.tradable===false||p.untradeable===true)?0:1);}
- return {settings,refresh,allows,rank,totw};
+ return {settings,refresh,allows,reason,rank,totw};
 }
 const api={isTotw,totwCount,defaults,normalize,create};if(typeof module!=='undefined')module.exports=api;else globalThis.FCSBCClubPolicy=api;
 })();

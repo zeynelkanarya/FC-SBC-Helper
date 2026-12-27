@@ -7,7 +7,7 @@
   const context=globalThis.FCSBCChallenge.read(document,globalThis.FCSBCRules.parse);if(context.status!=='preview-context'){if(currentKey)cancel(currentKey);run++;currentKey=null;$('#providerStatus').textContent='KKG ekranı bekleniyor.';$('#providerPlans').replaceChildren();return;}
   if(!force&&currentKey===context.key)return;if(currentKey&&currentKey!==context.key)cancel(currentKey);currentKey=context.key;const generation=++run;
   try{
-   const saved=await chrome.storage.local.get(['providerBindingsV1','providerSolutionsV1','inventoryV7','catalogV1','platform','budget','cap']);if(generation!==run)return;
+   const saved=await (globalThis.FCSBCAccountStorage||chrome.storage.local).get(['providerBindingsV1','providerSolutionsV1','inventoryV7','catalogV1','platform','budget','cap']);if(generation!==run)return;
    const bindings=(saved.providerBindingsV1||[]).filter(b=>b.contextKey===context.key),catalog=globalThis.FCSBCCatalog.validate(saved.catalogV1||[]);$('#providerPlans').replaceChildren();
    if(!bindings.length){$('#providerStatus').textContent='Kayıtlı kaynak çözümü yok. Çöz ve doldur önce kulübünü dener; gerekirse kaynağı arar.';return;}
    $('#providerStatus').textContent='Görev bağlantısı başlık ve koşullara dayanır; kimya/yerleşim doğrulanmadı.';
@@ -41,5 +41,5 @@
  $('#providerReport').onclick=()=>{if(!lastReport)return;const url=URL.createObjectURL(new Blob([JSON.stringify(lastReport,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='fc-otomatik-futbin.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);};
  globalThis.FCSBCRuntime?.watch(document,()=>{run++;$('#providerOpen').disabled=true;$('#providerRefresh').disabled=true;$('#providerCancel').disabled=true;$('#providerStatus').textContent=globalThis.FCSBCRuntime.reloadText;});
  $('#providerRefresh').onclick=()=>refresh(true);let timer;new MutationObserver(()=>{clearTimeout(timer);timer=setTimeout(()=>refresh(),300);}).observe(document.body,{subtree:true,childList:true,characterData:true});
- chrome.storage.onChanged?.addListener((changes,area)=>{if(area==='local'&&['providerBindingsV1','providerSolutionsV1','inventoryV7','catalogV1','budget','cap','platform'].some(k=>k in changes))refresh(true);});refresh();
+ chrome.storage.onChanged?.addListener((changes,area)=>{changes=globalThis.FCSBCAccountStorage?.changes(changes)||changes;if(area==='local'&&['providerBindingsV1','providerSolutionsV1','inventoryV7','catalogV1','budget','cap','platform'].some(k=>k in changes))refresh(true);});refresh();
 })();

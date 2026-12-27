@@ -203,7 +203,53 @@ function create(runtime,{now=()=>Date.now(),pause=ms=>new Promise(r=>setTimeout(
  }
  function values(value){if(!value)return [];if(typeof value.values==='function')return Array.from(value.values());if(Array.isArray(value))return value;return value._collection?values(value._collection):typeof value==='object'?Object.values(value):[];}
  function club(){return values(runtime.repositories?.Item?.club?.items).filter(p=>p?.type==='player');}
- function eligible(p,source='auto',activePolicy=policy){try{return p?.type==='player'&&id(p.id)&&id(p.definitionId)&&!excluded.has(String(p.id))&&(!activePolicy||activePolicy.allows(p,source))&&p.concept!==true&&p.loans===-1&&(typeof p.isLocked==='function'?p.isLocked()!==true:p.isLocked!==true)&&p.isActiveInAcademy?.()!==true&&p.isActiveInTimedEvolution?.()!==true;}catch{return false;}}
+ function eligibilityReason(p,source='auto',activePolicy=policy){
+  try{
+   if(p?.type!=='player')return 'Oyuncu değil';
+   if(!id(p.id)||!id(p.definitionId))return 'Eksik kart kimliği';
+   if(excluded.has(String(p.id)))return 'Korumalı, önceki turda kullanılmış veya hariç tutulmuş';
+   const reason=activePolicy?.reason?activePolicy.reason(p,source):activePolicy&&!activePolicy.allows(p,source)?'Kulüp ayarları':null;
+   if(reason)return reason;
+   if(p.concept===true)return 'Konsept kart';
+   if(p.loans!==-1)return p.loans==null?'Kiralık durumu bilinmiyor':'Kiralık kart';
+   if(typeof p.isLocked==='function'?p.isLocked()===true:p.isLocked===true)return 'Kilitli kart';
+   if(p.isActiveInAcademy?.()===true||p.isActiveInTimedEvolution?.()===true)return 'Aktif evrim';
+   return null;
+  }catch{return 'Kart bilgisi okunamadı';}
+ }
+ function eligible(p,source='auto',activePolicy=policy){return !eligibilityReason(p,source,activePolicy);}
+ function cardDiagnostics(players,records,requirements,solver,blocked){
+  const rules=solver.prepare?.(requirements)?.rules||[],needed=rules.find(r=>r.key==='players')?.value;
+  const byItem=new Map(records.map(r=>[r.itemId,r]));
+  const qualities={bronze:'Bronz',silver:'Gümüş',gold:'Altın',totw:'TOTW'};
+  const fields={leagues:'leagueId',sameLeague:'leagueId',clubs:'clubId',sameClub:'clubId',nations:'nationId',sameNation:'nationId'};
+  function ruleReason(card){
+   if(!card||!id(card.assetId))return 'Oyuncu kimliği eksik';
+   if(card.rating<1||card.rating>99)return 'Geçersiz reyting';
+   for(const rule of rules){
+    if(fields[rule.key]&&!id(card[fields[rule.key]]))return 'Eksik bilgi · '+fields[rule.key];
+    if(rule.key==='quality'&&!solver.checks([card],[rule])[0].passed)return 'Görevin kalite şartına uymuyor';
+    if(!qualities[rule.key])continue;
+    const matches=solver.checks([card],[rule])[0].actual===1;
+    if(rule.value===needed&&rule.operator!=='max'&&!matches)return qualities[rule.key]+' kart gerekiyor';
+    if(rule.value===0&&rule.operator!=='min'&&matches)return qualities[rule.key]+' karta izin yok';
+   }
+   return null;
+  }
+  const byQuality={},reasons={},eliminated=[];
+  for(const key of ['bronze','silver','gold','unknown'])byQuality[key]={total:0,eligible:0,protected:0};
+  for(const p of players){
+   const quality=!Number.isInteger(p?.rating)?'unknown':p.rating>=75?'gold':p.rating>=65?'silver':'bronze';
+   const bucket=byQuality[quality];bucket.total++;
+   const itemId=String(p?.id||''),reason=blocked.get(p)||ruleReason(byItem.get(itemId));
+   if(!reason){bucket.eligible++;continue;}
+   if(['Elle korundu','Kadroda korunuyor','EA favorisi','Özel kart korunuyor','Kilitli kart'].includes(reason))bucket.protected++;
+   reasons[reason]=(reasons[reason]||0)+1;
+   const name=String(p?._staticData?.commonName||p?._staticData?.name||p?.commonName||p?.name||[p?._staticData?.firstName,p?._staticData?.lastName].filter(Boolean).join(' ')||p?.definitionId||'?').slice(0,100);
+   eliminated.push({itemId,name,rating:p?.rating??null,quality,reason});
+  }
+  return {total:players.length,eligible:players.length-eliminated.length,byQuality,reasons,eliminated,note:'Her kart için ilk eleme sebebi gösterilir. Takım olarak değerlendirilen şartlar ayrıca kontrol edilir.'};
+ }
  function snapshot({includeClubPolicyPlayers=false}={}){const c=challenge(),item=runtime.services?.Item,sbc=runtime.services?.SBC;return {totwRequired:policyApi()?.totwCount?.(c)||0,status:c?'ea-challenge-ready':'ea-challenge-unavailable',challengeId:id(c?.id),requiredPlayers:c?.squad?.getNumOfRequiredPlayers?.()??null,title:typeof c?.name==='string'?c.name.slice(0,120):null,formation:c?.squad?.getFormation?.()?.name||null,clubPlayers:club().length,requirements:(c?.eligibilityRequirements||[]).slice(0,40).map(r=>({scope:Number.isInteger(r.scope)?r.scope:null,count:Number.isInteger(r.count)?r.count:null,values:Object.entries(r.kvPairs?._collection||{}).slice(0,10).map(([key,value])=>({key:String(key).slice(0,40),values:Array.isArray(value)?value.filter(v=>Number.isSafeInteger(v)).slice(0,30):[]}))})),capabilities:{market:typeof item?.searchTransferMarket==='function'&&typeof runtime.UTSearchCriteriaDTO==='function',purchase:typeof item?.bid==='function'&&typeof item?.move==='function'&&runtime.ItemPile?.CLUB!=null,fill:typeof c?.squad?.setPlayers==='function'&&typeof c?.squad?.removeAllItems==='function'&&typeof c?.meetsRequirements==='function'&&typeof sbc?.saveChallenge==='function'},stage,busy,...(includeClubPolicyPlayers?{clubPolicyPlayers:club().filter(p=>id(p.id)&&Number.isInteger(p.rating)).slice(0,5000).map(p=>({itemId:String(p.id),rating:p.rating,name:String(p._staticData?.commonName||p._staticData?.name||p.commonName||p.name||'Oyuncu').slice(0,100)}))}:{})};}
  function observe(observable,label){return new Promise((resolve,reject)=>{const ctx={};let settled=false;const finish=(error,result)=>{if(settled)return;settled=true;clearTimeout(timer);try{observable?.unobserve?.(ctx);}catch{}if(error)reject(error);else resolve(result);};const timer=setTimeout(()=>finish(Error(label+'-timeout')),timeout);try{if(typeof observable?.observe!=='function')throw Error(label+'-unavailable');observable.observe(ctx,(_sender,result)=>{if(result?.success!==true){const error=Error(label+'-rejected');error.definitive=result?.success===false;error.diagnostics={success:typeof result?.success==='boolean'?result.success:null};for(const [key,value] of Object.entries({status:result?.status,errorCode:result?.error?.code??result?.errorCode,code:result?.code})){if(Number.isSafeInteger(value)||(typeof value==='string'&&/^[a-zA-Z0-9_.-]{1,64}$/.test(value)))error.diagnostics[key]=value;}if(label==='save'){
  const data=result?.data??result?.response;
@@ -643,7 +689,7 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
     const ordinary=requirements.filter(r=>r.key!=='totw');
     requirements.splice(0,requirements.length,...ordinary,{key:'totw',operator:'exact',value:policy.totw});
    }
-   const initial=signature(c),players=await loadClub(c.id,true);await refreshProtection(policy,players);current(c.id);const byId=new Map(players.filter(p=>eligible(p,'club')).map(p=>[String(p.id),p])),observedAt=new Date(now()).toISOString();let validated=0;
+   const initial=signature(c),players=await loadClub(c.id,true);await refreshProtection(policy,players);current(c.id);const blocked=new Map(),byId=new Map(players.filter(p=>{const reason=eligibilityReason(p,'club');if(reason)blocked.set(p,reason);return !reason;}).map(p=>[String(p.id),p])),observedAt=new Date(now()).toISOString();let validated=0;
    stage='solving-live-club';
    const records=[...byId.values()].map(p=>({totw:isTotw(p),itemId:String(p.id),resourceId:String(p.definitionId),assetId:id(p.assetId)||id(p.databaseId),positions:p.possiblePositions||p.basePossiblePositions||p.getBasePossiblePositions?.()||[],preferenceRank:policy?.rank(p)||0,rating:p.rating,clubId:p.teamId??p.clubId,nationId:p.nationId,leagueId:p.leagueId,game:27,itemType:'player',concept:false,loans:-1,protection:'unprotected',identitySource:'ea-club-model',observedAt}));
    const preferredClubIds=[];
@@ -665,7 +711,7 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
     solution=await completeFromMarket(c,(result.closest||[]).map(card=>byId.get(card.itemId)),request,initial,marketCompletion,preferredClubIds,requirements,[...byId.values()]);
    }
    if(repeatChild&&solution)solvedClubs.set(solution,{challenge:c,signature:initial,time:now(),players});
-   return {status:solution?'club-solution-ready':marketCompletion?.searchStatus==='totw-missing'||(!marketCompletion&&result.status==='totw-missing')?'totw-missing':players.partial?'club-incomplete':marketCompletion?.rejectedQuery?.status||(marketCompletion?.searchStatus==='search-limit'?'market-search-limit':marketCompletion?'market-completion-not-found':result.status),clubSearchStatus:result.status,clubComplete:!players.partial,clubRead:players.partial,challengeId:String(c.id),solution,validation:solution?'ea-native':null,clubPolicy:policy?.settings||null,clubPlayers:players.length,eligiblePlayers:byId.size,validated,nodes:result.nodes||0,elapsedMs:result.elapsedMs||0,search:result.search||null,marketCompletion,nativeRules:request.nativeRules===true,unparsedHints:request.unparsedRequirements||[],readOnly:true,spent:0};
+   return {status:solution?'club-solution-ready':marketCompletion?.searchStatus==='totw-missing'||(!marketCompletion&&result.status==='totw-missing')?'totw-missing':players.partial?'club-incomplete':marketCompletion?.rejectedQuery?.status||(marketCompletion?.searchStatus==='search-limit'?'market-search-limit':marketCompletion?'market-completion-not-found':result.status),clubSearchStatus:result.status,clubComplete:!players.partial,clubRead:players.partial,challengeId:String(c.id),solution,validation:solution?'ea-native':null,clubPolicy:policy?.settings||null,clubPlayers:players.length,eligiblePlayers:byId.size,cardReport:(()=>{try{return cardDiagnostics(players,records,requirements,solver,blocked);}catch{return {status:"report-unavailable"};}})(),validated,nodes:result.nodes||0,elapsedMs:result.elapsedMs||0,search:result.search||null,marketCompletion,nativeRules:request.nativeRules===true,unparsedHints:request.unparsedRequirements||[],readOnly:true,spent:0};
   }catch(error){return {status:error.message,clubRead:error.clubRead,readOnly:true,spent:0};}finally{if(policy?.totw)policy=null;busy=false;stage='idle';}
  }
  function linkedClub(actual,source){

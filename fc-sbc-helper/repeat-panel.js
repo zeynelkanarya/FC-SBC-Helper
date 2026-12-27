@@ -193,7 +193,7 @@
    const summary=plan.map(x=>x.set.title+' × '+x.rounds+(x.full.some(t=>t.score)?' · puanlı, yalnız kulüp':'')+(x.totw?' · '+x.totw+' TOTW':'')).join('\n');
    if(!confirm(summary+(items.length>plan.length?'\nÖn kontrolde atlanan görev sayısı '+(items.length-plan.length):'')+'\n\n'+total+' kadro planlandı. Çözülemeyen kadrolar atlanır. '+(club?'Yalnız kulüp, alış yok.':'Tüm görevler için en fazla '+budget+' coin, kart başına '+cap+' coin.')+' Kart koruma ayarların geçerlidir. Kartlar tüketilir. Geri alınamaz. Ödül paketleri açılmaz. Onaylıyor musun?')){declined=true;note.textContent='İptal edildi.';return;}
    began=true;
-   const settings=await chrome.storage.local.get('inventoryV7');
+   const settings=await (globalThis.FCSBCAccountStorage||chrome.storage.local).get('inventoryV7');
    const excluded=new Set((settings.inventoryV7?.records||[]).filter(p=>p.protection==='protected').map(p=>String(p.itemId)));
    let attempted=false;
    for(const item of plan){
@@ -288,7 +288,7 @@
     }
     totwApproval={count:n,challengeId:String(snap.challengeId)};
    }
-   const settings=await chrome.storage.local.get('inventoryV7');
+   const settings=await (globalThis.FCSBCAccountStorage||chrome.storage.local).get('inventoryV7');
    const result=await runner.run({totwApproval,initialScreen:{status:snap.status,challengeId:snap.challengeId??null,title:snap.title??null},challengeId:snap.challengeId,count:Number($('#repeatCount').value),sourceMode:root.querySelector('#eaSourceMode')?.value||'auto',budget:Number(root.querySelector('#eaBudget')?.value),cap:Number(root.querySelector('#eaCap')?.value),excludedItemIds:(settings.inventoryV7?.records||[]).filter(p=>p.protection==='protected').map(p=>String(p.itemId))});
    completedRun=result;
    if(!result.iterations)$('#repeatStatus').textContent=messages[result.status]||result.status;

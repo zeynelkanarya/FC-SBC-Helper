@@ -244,6 +244,10 @@ function create(runtime,{getChallenge,playableSlots,makeEngine,planScore,observe
    const input={totwApproval:s.totwApproval,challengeId:s.challengeId,clubOnly,clubPolicy:request.clubPolicy,budget:clubOnly?1:remaining,cap:s.cap,excludedItemIds:[...s.excluded,...s.used]};
    const solved=await child.solveClub({...input,requirements,nativeRules:true,marketCompletion:!clubOnly});check(s);
    if(solved.status!=='club-solution-ready'||!solved.solution)return stop(s,solved.status,{solver:solved,transition});
+   if(solved.cardReport){
+    const {eliminated,...summary}=solved.cardReport;
+    transition.cardReport=s.completed===0?solved.cardReport:summary;
+   }
    const quote=await child.prepare({...input,solutions:[solved.solution]});check(s);
    if(quote.status!=='execution-ready')return stop(s,quote.status,{quote,transition});
    execution=await child.execute({token:quote.token});

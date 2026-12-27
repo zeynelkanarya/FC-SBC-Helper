@@ -4,9 +4,31 @@ const box=document.createElement('details');box.innerHTML='<summary><b>Kulübüm
 root.querySelector('section').append(box);const $=id=>box.querySelector('#'+id);let selected=new Set(),players=[],ready=false;
 const fields={preferUntradeable:'cpUntradeable',preferDuplicates:'cpDuplicates',protectSquads:'cpSquads',allowSpecial:'cpSpecial'};
 function render(){const target=$('cpPlayers');target.replaceChildren();const search=$('cpSearch').value.toLocaleLowerCase('tr');for(const p of players.filter(p=>p.name.toLocaleLowerCase('tr').includes(search)).slice(0,100)){const label=document.createElement('label'),check=document.createElement('input');label.style.display='block';check.type='checkbox';check.checked=selected.has(p.itemId);check.onchange=()=>{if(check.checked)selected.add(p.itemId);else selected.delete(p.itemId);};label.append(check,document.createTextNode(' '+p.name+' · '+p.rating));target.append(label);}}
+
+const accountStore=globalThis.FCSBCAccountStorage;
+if(accountStore)accountStore.available().then(show=>{
+ if(!show)return;
+ const button=document.createElement('button');
+ awaitSettings();
+ async function awaitSettings(){
+  const state=await accountStore.get('clubPolicyV1');
+  if(state.clubPolicyV1)return;
+  const warning=document.createElement('p');
+  warning.style.color='#ffdf87';
+  warning.textContent='Önceki ortak korumalar etkin değil. Ayarlar → Kulübümü kullan bölümünden eski kayıtları aktar veya yeni tercihlerini kaydet.';
+  root.querySelector('h3')?.after(warning);
+  box.addEventListener('fc-policy-saved',()=>warning.remove(),{once:true});
+ }
+ button.textContent='Eski ayarları ve korumaları bu hesaba aktar';
+ button.onclick=async()=>{
+  if(!confirm('Eski ortak kayıtlar bu kulübe mi ait? Bu hesabın ayarları ve kayıtlı kartları değişebilir. Aktarım bir kez yapılır ve sayfa yenilenir.'))return;
+  try{await accountStore.migrate();}catch{$('cpStatus').textContent='Aktarım tamamlanamadı. Hesabı ve depolama alanını kontrol et.';}
+ };
+ $('cpStatus').after(button);
+});
 $('cpSave').disabled=true;
-chrome.storage.local.get('clubPolicyV1').then(saved=>{const p=globalThis.FCSBCClubPolicy.normalize(saved.clubPolicyV1||{});$('cpRating').value=p.maxClubRating;$('cpMarketRating').value=p.maxMarketRating;for(const [key,id]of Object.entries(fields))$(id).checked=p[key];selected=new Set(p.protectedItemIds);ready=true;$('cpSave').disabled=false;$('cpStatus').textContent='Tercihler hazır · '+selected.size+' favori korunuyor.';}).catch(()=>{$('cpStatus').textContent='Tercihler okunamadı. Kaydetmeden önce uzantıyı yenile.';});
+(globalThis.FCSBCAccountStorage||chrome.storage.local).get('clubPolicyV1').then(saved=>{const p=globalThis.FCSBCClubPolicy.normalize(saved.clubPolicyV1||{});$('cpRating').value=p.maxClubRating;$('cpMarketRating').value=p.maxMarketRating;for(const [key,id]of Object.entries(fields))$(id).checked=p[key];selected=new Set(p.protectedItemIds);ready=true;$('cpSave').disabled=false;$('cpStatus').textContent='Tercihler hazır · '+selected.size+' favori korunuyor.';}).catch(()=>{$('cpStatus').textContent='Tercihler okunamadı. Kaydetmeden önce uzantıyı yenile.';});
 $('cpSearch').oninput=render;
 $('cpLoad').onclick=async()=>{try{const result=await chrome.runtime.sendMessage({type:'fc-sbc-ea-status',request:{includeClubPolicyPlayers:true}});players=result.clubPolicyPlayers||[];render();$('cpStatus').textContent=players.length+' kart bellekte. Tam liste için önce Alış yapmadan maliyeti hesapla işlemini çalıştır.';}catch{$('cpStatus').textContent='Kulüp listesi okunamadı.';}};
-$('cpSave').onclick=async()=>{if(!ready)return;try{const raw={maxClubRating:Number($('cpRating').value),maxMarketRating:Number($('cpMarketRating').value),protectedItemIds:[...selected]};for(const [key,id]of Object.entries(fields))raw[key]=$(id).checked;const p=globalThis.FCSBCClubPolicy.normalize(raw);await chrome.storage.local.set({clubPolicyV1:p});$('cpStatus').textContent='Kaydedildi · sonraki çözümde uygulanacak. '+selected.size+' favori korunuyor.';}catch{$('cpStatus').textContent='Kaydedilemedi. Reyting 1–99 arasında olmalı.';}};
+$('cpSave').onclick=async()=>{if(!ready)return;try{const raw={maxClubRating:Number($('cpRating').value),maxMarketRating:Number($('cpMarketRating').value),protectedItemIds:[...selected]};for(const [key,id]of Object.entries(fields))raw[key]=$(id).checked;const p=globalThis.FCSBCClubPolicy.normalize(raw);await (globalThis.FCSBCAccountStorage||chrome.storage.local).set({clubPolicyV1:p});if(accountStore)box.dispatchEvent(new Event('fc-policy-saved'));$('cpStatus').textContent='Kaydedildi · sonraki çözümde uygulanacak. '+selected.size+' favori korunuyor.';}catch{$('cpStatus').textContent='Kaydedilemedi. Reyting 1–99 arasında olmalı.';}};
 })();

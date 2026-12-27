@@ -10,3 +10,67 @@ function notice(document){
 function watch(document,onInvalidated=()=>{}){const timer=setInterval(()=>{if(!alive()){clearInterval(timer);onInvalidated();notice(document);}},1500);return ()=>clearInterval(timer);}
 const api={invalidated,message,alive,notice,watch,reloadText};if(typeof module!=='undefined')module.exports=api;else globalThis.FCSBCRuntime=api;
 })();
+
+(()=>{
+ if(!globalThis.chrome?.runtime?.sendMessage||!globalThis.location)return;
+ const ea=location.hostname==='www.ea.com';
+ const message='Önce EA Web App’te tek bir hesap açıp sayfayı yenile.';
+ const lookup=()=>chrome.runtime.sendMessage({type:'fc-sbc-account'}).catch(()=>null);
+ let prefix,resolveReady;
+ const ready=new Promise(resolve=>{resolveReady=resolve;});
+ async function check(){
+  const value=await lookup();
+  if(value==='changed'||prefix&&value&&prefix!==value){
+   if(ea)location.reload();
+   return null;
+  }
+  if(typeof value!=='string'||!/^ea27:\d+:$/.test(value))return null;
+  if(!prefix){prefix=value;resolveReady(prefix);}
+  return prefix;
+ }
+ async function monitor(){
+  const current=await check();
+  if(!ea&&!current){
+   resolveReady(null);
+   const output=document.getElementById('result');
+   if(output){output.textContent=message;document.querySelectorAll('button,input,select').forEach(el=>el.disabled=true);}
+  }
+  if(ea){
+   const panel=document.getElementById('fc-sbc-helper-panel');
+   if(panel)panel.inert=!current;
+   if(chrome.runtime?.id)setTimeout(monitor,current?3500:1200);
+  }
+ }
+ const local=chrome.storage.local;
+ async function get(keys){
+  const scope=await ready;
+  if(!scope)return {};
+  const names=Array.isArray(keys)?keys:[keys];
+  const saved=await local.get(names.map(k=>scope+k));
+  return Object.fromEntries(names.filter(k=>scope+k in saved).map(k=>[k,saved[scope+k]]));
+ }
+ async function set(values){
+  const scope=await check();
+  if(!scope)throw Error(message);
+  await local.set(Object.fromEntries(Object.entries(values).map(([k,v])=>[scope+k,v])));
+ }
+ function changes(values){
+  return Object.fromEntries(Object.entries(values).filter(([k])=>prefix&&k.startsWith(prefix)).map(([k,v])=>[k.slice(prefix.length),v]));
+ }
+ const legacy=['clubPolicyV1','inventoryV7','inventoryV6','platform','budget','cap','clubSolveModeV1','futbinPricesEnabled','futbinPricePlatform','catalogV1','solutionsV1'];
+ async function available(){
+  if(!await ready)return false;
+  const saved=await local.get([...legacy,'legacyOwnerV1']);
+  return !saved.legacyOwnerV1&&legacy.some(k=>k in saved);
+ }
+ async function migrate(){
+  await navigator.locks.request('fc-sbc-import',async()=>{
+   if(!await available()||!await check())throw Error(message);
+   const old=await local.get(legacy);
+   await local.set({...Object.fromEntries(Object.entries(old).map(([k,v])=>[prefix+k,v])),legacyOwnerV1:prefix});
+  });
+  location.reload();
+ }
+ globalThis.FCSBCAccountStorage={get,set,changes,available,migrate};
+ monitor();
+})();
