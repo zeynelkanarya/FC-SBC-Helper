@@ -81,3 +81,120 @@ let pending=false;new MutationObserver(()=>{if(pending)return;pending=true;queue
 new MutationObserver(sync).observe(root,{attributes:true,attributeFilter:['disabled'],childList:true,characterData:true,subtree:true});
 shell.addEventListener('toggle',()=>{summary.textContent=shell.open?'FC SBC Helper · Kapat':'FC SBC Helper · Aç';});mount();
 })();
+
+// Independent transfer monitor. No automatic start or resume.
+(()=>{
+ const pane=document.getElementById('fc-sbc-helper-panel')?.shadowRoot?.querySelector('#helperMainPane');
+ if(!pane||pane.querySelector('#watchMarket'))return;
+ const box=document.createElement('details');box.id='watchMarket';
+ box.innerHTML='<summary><b>Pazar takibi · 1 kart al</b></summary><label>Oyuncu adı<input id="watchName" value="Stanway" maxlength="80"></label><button id="watchFind">Oyuncu ara</button><label>Oyuncu<select id="watchPlayer" disabled></select></label><label>Kart sürümü<select id="watchVersion" disabled></select></label><label>En yüksek fiyat (coin)<input id="watchMax" type="number" min="1" step="1" required placeholder="Sınır gir"></label><label>Arama aralığı (saniye)<input id="watchSeconds" type="text" inputmode="decimal" value="10" required></label><small id="watchHint"></small><p>EA otomatik alımı yasaklıyor. Hesabın veya pazar erişimin kısıtlanabilir. Bu işlem KKG bütçesinden bağımsızdır. İlk kontrol hemen yapılır. Sonraki bekleme her yanıtın ardından başlar. Kısa süreler sorgu yoğunluğunu artırır. Bir alıştan sonra durur.</p><button id="watchStart" disabled>Takibi başlat ve bir tane al</button><button id="watchStop" disabled>Durdur</button><p role="status"></p>';
+ pane.append(box);
+ const q=s=>box.querySelector(s),name=q('#watchName'),find=q('#watchFind'),player=q('#watchPlayer'),version=q('#watchVersion'),max=q('#watchMax'),start=q('#watchStart'),stop=q('#watchStop'),status=q('[role=status]');
+ const seconds=q('#watchSeconds'),hint=q('#watchHint');
+ function readSeconds(){
+  const text=seconds.value.trim().replace(',','.');
+  const value=Number(text);
+  return /^(?:\d+\.?\d*|\.\d+)$/.test(text)&&Number.isFinite(value)&&value>0?value:0;
+ }
+ function updateInterval(){
+  const value=readSeconds();
+  hint.textContent=!value?'Sıfırdan büyük bir süre gir. Örnek: 2,5':value<1.2?'Pazar istekleri arasında en az 1,2 saniye kalır.':'Yalnızca pazar takibi için geçerli.';
+  hint.style.color=!value||value<1.2?'#ffda8a':'#b9dad8';
+ }
+ // Split long waits to avoid the browser timer overflowing into an immediate retry.
+ async function waitBetweenChecks(job,remaining){
+  while(!job.stop&&remaining>0){
+   const chunk=Math.min(remaining,86400);
+   await new Promise(resolve=>{
+    const timer=setTimeout(resolve,Math.ceil(chunk*1000));
+    job.wake=()=>{clearTimeout(timer);resolve();};
+   });
+   job.wake=null;remaining-=chunk;
+  }
+ }
+ let cards=[],active=null;
+ const say=t=>status.textContent=t;
+ const messages={'review-required':'Önceki alışın sonucunu kontrol et. Takip başlatılmadı.','execution-busy':'Başka bir işlem sürüyor.','market-rejected':'EA pazar aramasını reddetti. Takip durdu.','purchase-rejected':'EA alış isteğini reddetti. Takip durdu.','purchase-outcome-unknown':'Alış sonucu belirsiz. Yeniden başlatmadan önce transfer hedeflerini ve bakiyeni kontrol et.','insufficient-funds':'Coin bakiyesi yetersiz.','stopped':'Takip durduruldu.','reload':'EA sekmesini yenileyip tekrar dene.','invalid-name':'En az iki harf yaz.','market-timeout':'EA pazar aramasına yanıt vermedi. Takip durdu.','concept-rejected':'EA kart sorgusunu reddetti.'};
+ const send=async(action,request)=>await chrome.runtime.sendMessage({type:'fc-sbc-ea-watch-'+action,request})||{status:'reload'};
+ const explain=r=>say(messages[r.status]||'İşlem durdu · '+r.status);
+ function lock(value){
+  name.disabled=find.disabled=max.disabled=seconds.disabled=value;
+  player.disabled=value||player.options.length<2;
+  version.disabled=value||!cards.length;
+  start.disabled=value||!readSeconds()||!version.value||!max.checkValidity()||!Number.isSafeInteger(max.valueAsNumber);
+  stop.disabled=!active;
+ }
+ function reset(){cards=[];version.replaceChildren();lock(false);}
+ name.oninput=()=>{player.replaceChildren();reset();say('');};
+ seconds.oninput=()=>{updateInterval();lock(!!active);};
+ updateInterval();
+ version.onchange=max.oninput=()=>lock(!!active);
+ find.onclick=async()=>{
+  if(active)return;
+  player.replaceChildren();reset();lock(true);say('Oyuncular aranıyor…');
+  try{
+   const r=await send('names',{name:name.value.trim()});
+   if(!r.players)return explain(r);
+   player.add(new Option('Oyuncu seç',''));
+   for(const p of r.players)player.add(new Option(p.name+' · '+(p.rating||'–'),p.id));
+   say(r.players.length?'Oyuncuyu seç.':'Oyuncu bulunamadı. EA pazarını açıp adı tekrar ara.');
+  }catch{say('Oyuncu listesi alınamadı.');}finally{lock(false);}
+ };
+ player.onchange=async()=>{
+  reset();if(!player.value)return;
+  lock(true);say('Kart sürümleri okunuyor…');
+  try{
+   const r=await send('versions',{player:player.value});
+   if(!r.cards)return explain(r);
+   cards=r.cards;
+   version.add(new Option('Sürüm seç',''));
+   const labels=cards.map(c=>c.rating+' · '+c.label+' · '+(c.foil===true?'Holografik':c.foil===false?'Holografik olmayan':'Görünüm bilinmiyor'));
+   cards.forEach((c,i)=>{
+    const ambiguous=labels.indexOf(labels[i])!==labels.lastIndexOf(labels[i]);
+    const option=new Option(labels[i]+(ambiguous?' (ayırt edilemiyor)':''),c.choice);
+    option.disabled=typeof c.foil!=='boolean'||ambiguous;
+    version.add(option);
+   });
+   if(cards.length&&!Array.from(version.options).some(o=>o.value&&!o.disabled)){
+    say('EA kart görünümlerini ayırt edemedi. Yanlış alış yapmamak için seçim kapalı.');return;
+   }
+   say(cards.length?'Kart sürümünü ve fiyat sınırını kontrol et.':'EA bu oyuncu için kart sürümü döndürmedi.');
+  }catch{say('Kartlar okunamadı.');}finally{lock(false);}
+ };
+ stop.onclick=()=>{
+  const job=active;if(!job)return;
+  job.stop=true;stop.disabled=true;job.wake?.();
+  say('Durduruluyor. Gönderilmiş alış geri alınamaz.');
+  send('stop',{key:job.key}).catch(()=>{});
+ };
+ document.addEventListener('visibilitychange',()=>{if(document.hidden&&active)stop.onclick();});
+ start.onclick=async()=>{
+  const card=cards.find(c=>c.choice===version.value),price=max.valueAsNumber,interval=readSeconds();
+  if(active||!interval||!card||version.selectedOptions[0]?.disabled||!max.checkValidity()||!Number.isSafeInteger(price))return;
+  const title=player.selectedOptions[0].text+' / '+version.selectedOptions[0].text;
+  const duration=String(interval).replace('.',',')+' saniye';
+  if(!confirm(title+'\nArama aralığı '+duration+'\nEn fazla '+price.toLocaleString('tr-TR')+' coin karşılığında bir kart otomatik alınacak. EA otomatik alımı yasaklıyor. Hesap kısıtlaması riski var. Başlatılsın mı?'))return;
+  const job=active={key:crypto.randomUUID(),stop:false};
+  const req={...card,max:price,key:job.key};
+  lock(true);say('Takip başlatılıyor…');
+  let attempts=0;
+  try{
+   let result=await send('start',req);
+   if(result.status==='review-required'&&!job.stop&&confirm('Önceki alışın sonucu belirsiz. EA transfer hedeflerini ve bakiyeni kontrol ettin mi? Yeni bir satın almaya izin veriyor musun?'))result=await send('start',{...req,reviewed:true});
+   if(result.status!=='watching')return explain(result);
+   while(!job.stop&&!document.hidden){
+    say('Pazar kontrol ediliyor · '+(++attempts));
+    result=await send('tick',{key:job.key,version:card.version});
+    if(result.status==='purchased'){
+     say(title+' · '+result.price.toLocaleString('tr-TR')+' coin ile alındı. Takip bitti. Transfer hedeflerini kontrol et.');return;
+    }
+    if(result.status!=='watching')return explain(result);
+    if(job.stop)break;
+    say('Uygun ilan bulunamadı · '+attempts+' kontrol. Sonraki kontrol için bekleme süresi '+duration+'.');
+    await waitBetweenChecks(job,interval);
+   }
+   say('Takip durduruldu.');
+  }catch{explain({status:'purchase-outcome-unknown'});}
+  finally{try{await send('stop',{key:job.key});}catch{}active=null;lock(false);}
+ };
+})();

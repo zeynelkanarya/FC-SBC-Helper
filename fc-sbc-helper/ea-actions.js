@@ -677,7 +677,95 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
   if(!repeatEngine)repeatEngine=api.create(runtime,{getChallenge:challenge,playableSlots,makeEngine:scope=>create(scope,{now,pause,timeout,repeatChild:true}),planScore:calculateScore,observe,pause,now,parseRules:text=>(globalThis.FCSBCRules||(typeof require==='function'?require('./rules.js'):null))?.parse(text)});
   busy=true;try{return await repeatEngine[action](request||{});}finally{busy=false;}
  }
- return {playableSlots,repeat,scorePreview,scoreSelect,snapshot,prepare,execute,inspect,solveClub,resolveIdentities,sale,cancel:()=>{cancelled=true;prepared=null;repeatEngine?.cancel();return {status:'cancelling'};}};
+ // Standalone, single-card market monitor. Never place a second bid in a session.
+ let versions=new Map(),watch=null;
+ function foilState(item){
+  try{
+   const subtype=item.getFoilSubtype?.();
+   if(subtype===-1)return false;
+   if(Number.isSafeInteger(subtype)&&subtype>=0)return true;
+   if(item.getFoilCosmeticLayers?.()?.length>0)return true;
+  }catch{}
+  return null;
+ }
+ const normalizeName=v=>String(v||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replaceAll('ı','i').trim();
+ async function monitor(action,q={}){
+  if(action==='watch-stop'){
+   if(watch?.key===q.key)watch=null;
+   return {status:'stopped'};
+  }
+  if(busy||watch&&action!=='watch-tick')return {status:'execution-busy'};
+  busy=true;
+  let bidding=false;
+  try{
+   if(action==='watch-names'){
+    const query=normalizeName(q.name);
+    if(query.length<2)return {status:'invalid-name'};
+    const data=runtime.repositories.Item.getStaticData(),matches=new Map();
+    for(const p of data){
+     const name=[p.firstName,p.lastName].filter(Boolean).join(' ')||p.commonName||p.name;
+     if(!name||!id(p.id)||!normalizeName([name,p.commonName,p.name].join(' ')).includes(query))continue;
+     matches.set(String(p.id),{id:String(p.id),name:String(name).slice(0,100),rating:p.rating});
+    }
+    return {status:'names',players:[...matches.values()].sort((a,b)=>b.rating-a.rating).slice(0,50)};
+   }
+   if(action==='watch-versions'){
+    versions.clear();
+    const player=id(q.player);
+    if(!player)return {status:'invalid-name'};
+    const criteria=new runtime.UTSearchCriteriaDTO();
+    Object.assign(criteria,{type:runtime.SearchType?.PLAYER??'player',defId:[Number(player)],offset:0,count:21});
+    for(let page=0;page<5;page++){
+     const result=await observe(runtime.services.Item.searchConceptItems(criteria),'concept');
+     const data=result.response??result.data??result,items=data.items;
+     if(!Array.isArray(items))throw Error('concept-response-invalid');
+     const before=versions.size;
+     for(const p of items){
+      const version=id(p.definitionId),rarity=p.rareflag;
+      if(!version||id(p.databaseId??p.assetId)!==player||!money(p.rating)||!Number.isInteger(rarity))continue;
+      const key='item.raretype'+rarity;
+      const label=runtime.services.Localization?.localize?.(key);
+      const foil=foilState(p),choice=version+':'+String(foil);
+      versions.set(choice,{player,version,choice,foil,rating:p.rating,rarity,label:label&&label!==key?String(label).slice(0,90):'Kart sürümü'});
+     }
+     if(data.endOfList||data.retrievedAll||items.length<21||versions.size===before)break;
+     criteria.offset+=items.length;await pause(1000);
+    }
+    return {status:'versions',cards:[...versions.values()].sort((a,b)=>b.rating-a.rating)};
+   }
+   if(action==='watch-start'){
+    const card=versions.get(q.choice);
+    if(!card||card.foil===null||card.foil!==q.foil||card.version!==q.version||card.player!==q.player||card.rating!==q.rating||card.rarity!==q.rarity||!money(q.max)||!q.key)return {status:'invalid-card'};
+    const user=runtime.services.User.getUser();
+    if(!user||!coins())return {status:'insufficient-funds'};
+    watch={...card,key:q.key,max:q.max,user};
+    return {status:'watching'};
+   }
+   const w=watch;
+   if(action!=='watch-tick'||!w||w.key!==q.key)return {status:'stopped'};
+   const guard=()=>{if(watch!==w||runtime.services.User.getUser()!==w.user||runtime.document?.hidden)throw Error('stopped');};
+   guard();
+   const offers=await search(w.version,w.max,null,null,guard,null);
+   guard();
+   const balance=coins();
+   const matches=p=>id(p.definitionId)===w.version&&id(p.databaseId??p.assetId)===w.player&&p.rating===w.rating&&p.rareflag===w.rarity&&foilState(p)===w.foil;
+   const item=offers.find(p=>matches(p)&&p.getAuctionData().canBuy?.(balance)===true);
+   if(!item){
+    if(offers.some(p=>matches(p)&&p.getAuctionData().buyNowPrice>balance))throw Error('insufficient-funds');
+    return {status:'watching'};
+   }
+   const auction=item.getAuctionData(),price=auction.buyNowPrice;
+   if(!money(price)||price>w.max||price>balance||auction.canBuy(balance)!==true||!(auction.getSecondsRemaining()>0)||!matches(item))throw Error('purchase-limits');
+   guard();
+   watch=null;bidding=true;
+   await observe(runtime.services.Item.bid(item,price),'purchase');
+   return {status:'purchased',price,version:w.version};
+  }catch(error){
+   watch=null;
+   return {status:bidding?(error.definitive?'purchase-rejected':'purchase-outcome-unknown'):error.message};
+  }finally{busy=false;}
+ }
+ return {monitor,playableSlots,repeat,scorePreview,scoreSelect,snapshot,prepare,execute,inspect,solveClub,resolveIdentities,sale,cancel:()=>{cancelled=true;prepared=null;repeatEngine?.cancel();return {status:'cancelling'};}};
 }
 const api={create};if(typeof module!=='undefined')module.exports=api;else {globalThis.FCSBCEAActionFactory=create;if(!globalThis.FCSBCEAAction)globalThis.FCSBCEAAction=create(globalThis);}
 })();

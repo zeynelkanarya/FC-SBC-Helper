@@ -1,12 +1,13 @@
 const automaticProvider=globalThis.FCSBCAutomaticProvider?.create(chrome);
 const eaMutations=new Set(),eaBatchJobs=new Map(),eaBatchPolicies=new Map();let batchSequence=0;
 const eaRepeatJobs=new Map();
-chrome.tabs?.onUpdated?.addListener((tabId,change)=>{if(change.status==='loading'){eaBatchJobs.delete(tabId);eaBatchPolicies.delete(tabId);eaRepeatJobs.delete(tabId);}});
-chrome.tabs?.onRemoved?.addListener(tabId=>{eaBatchJobs.delete(tabId);eaBatchPolicies.delete(tabId);eaRepeatJobs.delete(tabId);});
+let watchJob=null;
+chrome.tabs?.onUpdated?.addListener((tabId,change)=>{if(change.status==='loading'){if(watchJob?.tabId===tabId)watchJob=null;eaBatchJobs.delete(tabId);eaBatchPolicies.delete(tabId);eaRepeatJobs.delete(tabId);}});
+chrome.tabs?.onRemoved?.addListener(tabId=>{if(watchJob?.tabId===tabId)watchJob=null;eaBatchJobs.delete(tabId);eaBatchPolicies.delete(tabId);eaRepeatJobs.delete(tabId);});
 const futbinPrices=globalThis.FCSBCFutbinPrices?.create({storage:chrome.storage?.local});
 /* Extension-owned path for retrieving a sanitized MAIN-world snapshot. */
 chrome.runtime.onMessage.addListener((message,sender,sendResponse)=>{
- if(!['fc-sbc-ea-pack-list','fc-sbc-ea-pack-open','fc-sbc-ea-pack-stop','fc-sbc-read-club','fc-sbc-open-futbin','fc-sbc-auto-futbin','fc-sbc-auto-status','fc-sbc-auto-cancel','fc-sbc-ea-batch-list','fc-sbc-ea-batch-context','fc-sbc-ea-batch-resolve','fc-sbc-ea-batch-prepare','fc-sbc-ea-batch-fill','fc-sbc-ea-batch-solve','fc-sbc-ea-batch-cancel','fc-sbc-ea-batch-finish','fc-sbc-ea-sale-preview','fc-sbc-ea-sale-list','fc-sbc-ea-score-preview','fc-sbc-ea-score-select','fc-sbc-ea-favorites','fc-sbc-ea-repeat-start','fc-sbc-ea-repeat-step','fc-sbc-ea-status','fc-sbc-ea-prepare','fc-sbc-ea-execute','fc-sbc-ea-cancel','fc-sbc-ea-inspect','fc-sbc-ea-resolve','fc-sbc-ea-club-solve','fc-sbc-futbin-prices','fc-sbc-price-status'].includes(message?.type))return false;
+ if(!['fc-sbc-ea-watch-names','fc-sbc-ea-watch-versions','fc-sbc-ea-watch-start','fc-sbc-ea-watch-tick','fc-sbc-ea-watch-stop','fc-sbc-ea-pack-list','fc-sbc-ea-pack-open','fc-sbc-ea-pack-stop','fc-sbc-read-club','fc-sbc-open-futbin','fc-sbc-auto-futbin','fc-sbc-auto-status','fc-sbc-auto-cancel','fc-sbc-ea-batch-list','fc-sbc-ea-batch-context','fc-sbc-ea-batch-resolve','fc-sbc-ea-batch-prepare','fc-sbc-ea-batch-fill','fc-sbc-ea-batch-solve','fc-sbc-ea-batch-cancel','fc-sbc-ea-batch-finish','fc-sbc-ea-sale-preview','fc-sbc-ea-sale-list','fc-sbc-ea-score-preview','fc-sbc-ea-score-select','fc-sbc-ea-favorites','fc-sbc-ea-repeat-start','fc-sbc-ea-repeat-step','fc-sbc-ea-status','fc-sbc-ea-prepare','fc-sbc-ea-execute','fc-sbc-ea-cancel','fc-sbc-ea-inspect','fc-sbc-ea-resolve','fc-sbc-ea-club-solve','fc-sbc-futbin-prices','fc-sbc-price-status'].includes(message?.type))return false;
  let valid=false;try{const url=new URL(sender.tab?.url||'');valid=url.protocol==='https:'&&url.hostname==='www.ea.com'&&/^\/ea-sports-fc\/ultimate-team\/web-app(?:\/|$)/.test(url.pathname)&&Number.isInteger(sender.tab.id)&&(sender.frameId??0)===0;}catch{}
  if(!valid){sendResponse({available:false,reason:'invalid-tab'});return false;}
  if(message.type==='fc-sbc-futbin-prices'){if(!futbinPrices){sendResponse({status:'price-service-unavailable',quotes:[]});return false;}futbinPrices.get(message.resourceIds,message.platform).then(sendResponse).catch(()=>sendResponse({status:'price-service-error',quotes:[]}));return true;}
@@ -16,8 +17,38 @@ chrome.runtime.onMessage.addListener((message,sender,sendResponse)=>{
   if(eaRepeatJobs.has(tabId)&&!['repeat-step','status','cancel'].includes(action)){sendResponse({status:'execution-busy'});return false;}
   if(action==='repeat-step'&&message.request?.repeatToken!==eaRepeatJobs.get(tabId)){sendResponse({status:'repeat-session-expired'});return false;}
   if(eaBatchJobs.has(tabId)&&!action.startsWith('batch-')&&!['status','cancel'].includes(action)){sendResponse({status:'execution-busy'});return false;}
-  const mutates=['favorites','pack-list','pack-open','repeat-start','repeat-step','score-select','score-preview','sale-preview','sale-list','batch-list','batch-context','batch-resolve','batch-fill','batch-prepare','batch-solve','prepare','execute','inspect','resolve','club-solve'].includes(action);if(mutates&&eaMutations.has(tabId)){sendResponse({status:'execution-busy'});return false;}if(mutates)eaMutations.add(tabId);
+  if(watchJob&&watchJob.tabId===tabId&&!['watch-stop','watch-tick','status'].includes(action)){sendResponse({status:'execution-busy'});return false;}
+  const mutates=['watch-names','watch-versions','watch-start','watch-tick','favorites','pack-list','pack-open','repeat-start','repeat-step','score-select','score-preview','sale-preview','sale-list','batch-list','batch-context','batch-resolve','batch-fill','batch-prepare','batch-solve','prepare','execute','inspect','resolve','club-solve'].includes(action);if(mutates&&eaMutations.has(tabId)){sendResponse({status:'execution-busy'});return false;}if(mutates)eaMutations.add(tabId);
   (async()=>{
+   if(action.startsWith('watch-')){
+    const req=message.request||{},key=req.key,target={tabId,frameIds:[0]};
+    const owner=()=>watchJob?.tabId===tabId&&watchJob.key===key;
+    if(action==='watch-start'){
+     if(watchJob||typeof key!=='string'||!key)return {status:'execution-busy'};
+     watchJob={tabId,key};
+    }
+    if(action==='watch-tick'&&!owner())return {status:'stopped'};
+    const journal='marketWatchPending';
+    let pending=false,result;
+    try{
+     if(action==='watch-start'&&(await chrome.storage.local.get(journal))[journal]&&!req.reviewed)return result={status:'review-required'};
+     if(action==='watch-start'&&req.reviewed)await chrome.storage.local.remove(journal);
+     if(action==='watch-tick'){
+      await chrome.storage.local.set({[journal]:{version:req.version,startedAt:Date.now()}});
+      pending=true;
+     }
+     if(action==='watch-names')await chrome.scripting.executeScript({target,world:'MAIN',files:['ea-actions.js']});
+     const [reply]=await chrome.scripting.executeScript({target,world:'MAIN',func:(a,r)=>{
+      if(!globalThis.FCSBCEAActionFactory)return {status:'reload'};
+      globalThis.FCSBCMarketWatch??=globalThis.FCSBCEAActionFactory(globalThis);
+      return globalThis.FCSBCMarketWatch.monitor(a,r);
+     },args:[action,req]});
+     result=reply?.result||{status:pending?'purchase-outcome-unknown':'reload'};
+     if(pending&&result.status!=='purchase-outcome-unknown')await chrome.storage.local.remove(journal);
+     return result;
+    }catch{return result={status:pending?'purchase-outcome-unknown':'reload'};}
+    finally{if(owner()&&result?.status!=='watching')watchJob=null;}
+   }
    if(action.startsWith('pack-')){
     try{
      const target={tabId,frameIds:[0]};

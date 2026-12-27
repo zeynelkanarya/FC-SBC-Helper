@@ -1,4 +1,4 @@
-FC SBC Helper 0.27.4 | Bilgisayarda Chrome kurulumu
+FC SBC Helper 0.27.7 | Bilgisayarda Chrome kurulumu
 
 EA, oyun içi otomasyonu yasaklıyor. Hesap veya transfer pazarı erişimin kısıtlanabilir.
 https://help.ea.com/en/articles/ea-sports-fc/fc-rules/
@@ -31,3 +31,9 @@ Favori KKG’ler için Tekrarlı KKG ve favoriler bölümünü aç. Puanlı KKG�
 Paketlerde satılabilir oyuncuları transfer listesine göndermek için Otomatik paket aç bölümündeki seçeneği işaretle.
 
 Tekrarlı ve favori KKG sonuçlarında gönderimi doğrulanan oyuncuları görev ve tur bazında inceleyebilirsin. Son sonuçları sayfayı yenilemeden panelden tekrar açabilirsin.
+
+Pazar takibi · 1 kart al bölümünde oyuncu ara, doğru sürümü seç ve en yüksek fiyatı gir. Onaydan sonra EA sekmesi görünürken kontrol edilir. Alış için tek istek gönderilir. Sonuç belirsizse tekrar başlatmadan transfer hedeflerini ve bakiyeyi kontrol et. EA otomatik alımı yasaklar.
+
+Pazar takibinde kart görünümü Holografik veya Holografik olmayan olarak gösterilir. Görünümü doğrulanamayan kart seçilemez.
+
+Pazar takibi için Arama aralığı (saniye) alanına 2,5 gibi pozitif bir süre gir. İlk kontrol hemen yapılır, sonraki bekleme her yanıttan sonra başlar. Pazar sorguları arasında en az 1,2 saniye kalır. Sayfa yenilendiğinde varsayılan 10 saniyeye döner. KKG süreleri değişmez.
