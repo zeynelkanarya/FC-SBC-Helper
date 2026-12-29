@@ -52,11 +52,18 @@ async function solve({requirements,records,unknownLines=[],unparsedRequirements=
  const summary={...base,poolSize:pool.length,excluded,target};
  const totw=rules.find(r=>r.key==='totw'&&r.operator==='exact')?.value||0;
  if(totw&&actual(pool,'totw')<totw)return {...summary,status:'totw-missing'};
- if(pool.length<target)return {...summary,status:'insufficient-eligible-cards'};
+ const distinct=new Set(pool.map(card=>String(card.assetId))).size;
+ if(distinct<target){
+  const tiers=['bronze','silver','gold'].filter((key,i)=>rules.filter(r=>r.key==='quality').every(r=>compare(i,r.operator,r.value)));
+  const forced=rules.find(r=>tiers.includes(r.key)&&r.operator!=='max'&&r.value===target);
+  const quality=forced?.key||(tiers.length===1?tiers[0]:null);
+  const available=forced?new Set(pool.filter(c=>actual([c],quality)===1).map(c=>String(c.assetId))).size:distinct;
+  return {...summary,status:pool.length<target?'insufficient-eligible-cards':'no-counts-candidate',shortage:{quality,required:target,available,missing:target-available},nodes:0};
+ }
  for(const rule of rules){
   if(!['bronze','silver','gold'].includes(rule.key)||rule.operator==='max')continue;
   const available=new Set(pool.filter(card=>actual([card],rule.key)===1).map(card=>String(card.assetId))).size;
-  if(available<rule.value)return {...summary,status:'no-counts-candidate',shortage:{quality:rule.key,required:rule.value,available},nodes:0};
+  if(available<rule.value)return {...summary,status:'no-counts-candidate',shortage:{quality:rule.key,required:rule.value,available,missing:rule.value-available},nodes:0};
  }
  if(pool.length>500&&!evaluateCandidate)return {...summary,status:'candidate-limit'};
  for(const rule of rules){if(dimensions[rule.key]&&!rule.key.startsWith('same')&&rule.operator!=='max'&&actual(pool,rule.key)<rule.value)return {...summary,status:'no-counts-candidate'};}
@@ -239,5 +246,10 @@ async function solve({requirements,records,unknownLines=[],unparsedRequirements=
  if(minimizeCost&&cheapest){answer=cheapest;searchInfo.optimizationStop=halt||'complete';}
  return {...summary,status:answer?'draft-found':halt||(evaluateCandidate?'no-native-candidate':'no-counts-candidate'),search:searchInfo,nodes,elapsedMs:Date.now()-started,candidates:answer||[],closest:feedback.find(entry=>entry.score===searchInfo.bestCandidate?.score)?.cards||[],checks:answer?checks(answer,rules):[],unknownProtection:answer?.filter(c=>c.protection!=='unprotected').length||0,note:'Yalnızca desteklenen sayısal koşullar için kulüp adayıdır. En ucuz çözüm garantisi yoktur. Kimya, yerleşim, desteklenmeyen koşullar ve koruma durumu doğrulanmadı.'};
 }
-const api={solve,prepare,checks};if(typeof module!=='undefined')module.exports=api;else globalThis.FCSBCSolver=api;
+function shortageText(gap){
+ if(!gap||!(gap.required>gap.available))return '';
+ const quality=({bronze:'bronz ',silver:'gümüş ',gold:'altın '})[gap.quality]||'';
+ return (gap.required-gap.available)+' uygun '+quality+'oyuncu eksik. Gereken '+gap.required+', kullanılabilir '+gap.available+'.';
+}
+const api={solve,prepare,checks,shortageText};if(typeof module!=='undefined')module.exports=api;else globalThis.FCSBCSolver=api;
 })();

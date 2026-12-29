@@ -5,7 +5,7 @@ const id=v=>((typeof v==='string'&&/^[1-9]\d*$/.test(v))||(Number.isSafeInteger(
 const money=v=>Number.isSafeInteger(v)&&v>0;
 // Share pacing across engines created for different challenges in the same EA page.
 const marketRequests=new WeakMap();
-function create(runtime,{now=()=>Date.now(),pause=ms=>new Promise(r=>setTimeout(r,ms)),timeout=45000,repeatChild=false}={}){
+function create(runtime,{now=()=>Date.now(),pause=ms=>new Promise(r=>setTimeout(r,ms)),timeout=45000,repeatChild=false,inventory=null}={}){
  const solvedClubs=new WeakMap();
  let busy=false,cancelled=false,prepared=null,sequence=0,stage='idle',spent=0,operationChallenge=null,excluded=new Set(),lastSearch=null,policy=null;
  function challenge(score=false){
@@ -401,9 +401,23 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
    }
   }
   const scans=[];
+  // A stale count is safe to reconcile only when the entire remaining ID set matches.
+  const reconciled=()=>inventory?.remaining&&total===inventory.original&&total>players.size&&
+   players.size===inventory.remaining.size&&[...players.keys()].every(key=>inventory.remaining.has(key));
   const requiredFound=()=>requiredIds?.length>0&&requiredIds.every(key=>players.has(String(key)));
   function finish(verified,reason){
    const details={...stall,requests,expectedPlayers:total,uniquePlayers:players.size,reason,scans};
+   if(verified&&inventory&&!requiredIds){
+    if(total===players.size){
+     inventory.original=total;
+     inventory.remaining=new Set(players.keys());
+    }else if(reconciled()){
+     details.reportedPlayers=total;
+     details.consumedPlayers=total-players.size;
+     details.expectedPlayers=players.size;
+     details.reason='confirmed-submissions';
+    }
+   }
    const list=Object.assign([...players.values()],{scanReport:details});
    if(verified)return list;
    if(allowPartial&&players.size)return Object.assign(list,{partial:details});
@@ -458,7 +472,8 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
   const levels=runtime.SearchLevel||(typeof SearchLevel!=='undefined'?SearchLevel:null);
   const names=['BRONZE','SILVER','GOLD','SPECIAL'];
   const groups=names.filter(k=>levels?.[k]!=null);
-  const matches=()=>total!==null&&players.size===total;
+  if(reconciled())return finish(true,'confirmed-submissions');
+  const matches=()=>total!==null&&(players.size===total||reconciled());
   const mismatch=total!==null&&!matches();
   // An end marker may only describe the cached subset. Check every tier
   // when the count is missing or inconsistent, including partially missing tiers.
@@ -478,7 +493,7 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
    if(requiredFound())return finish(false,'required-found');
    if(mismatch&&matches())return finish(true,'count-recovered');
   }
-  if(ended&&requests<200&&((total!==null&&players.size<total)||(total===null&&!allEnded&&suspect))){
+  if(!matches()&&ended&&requests<200&&((total!==null&&players.size<total)||(total===null&&!allEnded&&suspect))){
    await scan(50,null,'RECHECK');
    if(requiredFound())return finish(false,'required-found');
   }
@@ -748,7 +763,7 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
     solution=await completeFromMarket(c,(result.closest||[]).map(card=>byId.get(card.itemId)),request,initial,marketCompletion,preferredClubIds,requirements,[...byId.values()]);
    }
    if(repeatChild&&solution)solvedClubs.set(solution,{challenge:c,signature:initial,time:now(),players});
-   return {status:solution?'club-solution-ready':marketCompletion?.searchStatus==='totw-missing'||(!marketCompletion&&result.status==='totw-missing')?'totw-missing':players.partial?'club-incomplete':marketCompletion?.rejectedQuery?.status||(marketCompletion?.searchStatus==='search-limit'?'market-search-limit':marketCompletion?'market-completion-not-found':result.status),clubSearchStatus:result.status,shortage:result.shortage,clubComplete:!players.partial,clubRead:players.partial||players.scanReport,challengeId:String(c.id),solution,validation:solution?'ea-native':null,clubPolicy:policy?.settings||null,clubPlayers:players.length,eligiblePlayers:byId.size,cardReport:(()=>{try{return cardDiagnostics(players,records,requirements,solver,blocked);}catch{return {status:"report-unavailable"};}})(),validated,nodes:result.nodes||0,elapsedMs:result.elapsedMs||0,search:result.search||null,marketCompletion,nativeRules:request.nativeRules===true,unparsedHints:request.unparsedRequirements||[],readOnly:true,spent:0};
+   return {status:solution?'club-solution-ready':marketCompletion?.searchStatus==='totw-missing'||(!marketCompletion&&result.status==='totw-missing')?'totw-missing':players.partial?'club-incomplete':marketCompletion?.rejectedQuery?.status||(marketCompletion?.searchStatus==='search-limit'?'market-search-limit':marketCompletion?'market-completion-not-found':result.status),clubSearchStatus:result.status,shortage:players.partial?undefined:result.shortage,clubComplete:!players.partial,clubRead:players.partial||players.scanReport,challengeId:String(c.id),solution,validation:solution?'ea-native':null,clubPolicy:policy?.settings||null,clubPlayers:players.length,eligiblePlayers:byId.size,cardReport:(()=>{try{return cardDiagnostics(players,records,requirements,solver,blocked);}catch{return {status:"report-unavailable"};}})(),validated,nodes:result.nodes||0,elapsedMs:result.elapsedMs||0,search:result.search||null,marketCompletion,nativeRules:request.nativeRules===true,unparsedHints:request.unparsedRequirements||[],readOnly:true,spent:0};
   }catch(error){return {status:error.message,clubRead:error.clubRead,readOnly:true,spent:0};}finally{if(policy?.totw)policy=null;busy=false;stage='idle';}
  }
  function linkedClub(actual,source){
@@ -805,7 +820,7 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
   if(busy)return {status:'execution-busy'};
   const api=globalThis.FCSBCRepeat||(typeof require==='function'?require('./ea-repeat.js'):null);
   if(!api)return {status:'repeat-service-unavailable'};
-  if(!repeatEngine)repeatEngine=api.create(runtime,{getChallenge:challenge,playableSlots,makeEngine:scope=>create(scope,{now,pause,timeout,repeatChild:true}),planScore:calculateScore,observe,pause,now,parseRules:text=>(globalThis.FCSBCRules||(typeof require==='function'?require('./rules.js'):null))?.parse(text)});
+  if(!repeatEngine)repeatEngine=api.create(runtime,{getChallenge:challenge,playableSlots,makeEngine:(scope,inventory)=>create(scope,{now,pause,timeout,repeatChild:true,inventory}),planScore:calculateScore,observe,pause,now,parseRules:text=>(globalThis.FCSBCRules||(typeof require==='function'?require('./rules.js'):null))?.parse(text)});
   busy=true;try{return await repeatEngine[action](request||{});}finally{busy=false;}
  }
  // Standalone, single-card market monitor. Never place a second bid in a session.

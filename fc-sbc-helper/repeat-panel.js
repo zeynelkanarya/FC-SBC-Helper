@@ -79,8 +79,8 @@
    return 'Kulüp taraması eksik. '+read.uniquePlayers+(read.expectedPlayers!=null?' / '+read.expectedPlayers:'')+' oyuncu okundu. Eksik kartlar doğrulanamadı.';
   }
   const gap=solver?.shortage;
-  if(gap&&result.status==='no-counts-candidate'){
-   return ({bronze:'Bronz',silver:'Gümüş',gold:'Altın'})[gap.quality]+' · Gereken '+gap.required+', okunan uygun oyuncu '+gap.available+'.';
+  if(gap&&['no-counts-candidate','insufficient-eligible-cards'].includes(result.status)){
+   return globalThis.FCSBCSolver?.shortageText?.(gap)||describe(result.status);
   }
   return describe(result.status);
  }
@@ -134,7 +134,7 @@
   repeatDialog.replaceChildren(close,header,summary);
   if(result.status!=='repeat-complete'){
    const warning=document.createElement('p');warning.style.color='#ffda8a';
-   warning.textContent=describe(result.status)+' Yalnızca doğrulanmış gönderimler listelendi.';
+   warning.textContent=resultText(result)+' Yalnızca doğrulanmış gönderimler listelendi.';
    repeatDialog.append(warning);
   }
   appendPlayers(repeatDialog,groups);
@@ -280,7 +280,7 @@
    }
   }
  };
- const runner=globalThis.FCSBCRepeatRunner.create({send,onProgress:value=>{report=structuredClone(value);$('#repeatStatus').textContent=value.completed+'/'+value.requested+' gönderim · '+value.spent+' coin · '+(reasons[value.status]?resultText(value):messages[value.status]||'İşlem durumu: '+value.status)+'.';$('#repeatReport').disabled=false;}});
+ const runner=globalThis.FCSBCRepeatRunner.create({send,onProgress:value=>{report=structuredClone(value);$('#repeatStatus').textContent=value.completed+'/'+value.requested+' gönderim · '+value.spent+' coin · '+(reasons[value.status]?resultText(value):messages[value.status]||'İşlem durumu: '+value.status).replace(/\.$/,'')+'.';$('#repeatReport').disabled=false;}});
  $('#repeatCount').oninput=()=>{$('#repeatStart').textContent=$('#repeatCount').value+' kez çöz ve gönder';};
  $('#repeatStart').onclick=async()=>{
   if(runner.running)return;
