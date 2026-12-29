@@ -53,6 +53,11 @@ async function solve({requirements,records,unknownLines=[],unparsedRequirements=
  const totw=rules.find(r=>r.key==='totw'&&r.operator==='exact')?.value||0;
  if(totw&&actual(pool,'totw')<totw)return {...summary,status:'totw-missing'};
  if(pool.length<target)return {...summary,status:'insufficient-eligible-cards'};
+ for(const rule of rules){
+  if(!['bronze','silver','gold'].includes(rule.key)||rule.operator==='max')continue;
+  const available=new Set(pool.filter(card=>actual([card],rule.key)===1).map(card=>String(card.assetId))).size;
+  if(available<rule.value)return {...summary,status:'no-counts-candidate',shortage:{quality:rule.key,required:rule.value,available},nodes:0};
+ }
  if(pool.length>500&&!evaluateCandidate)return {...summary,status:'candidate-limit'};
  for(const rule of rules){if(dimensions[rule.key]&&!rule.key.startsWith('same')&&rule.operator!=='max'&&actual(pool,rule.key)<rule.value)return {...summary,status:'no-counts-candidate'};}
  let nodes=0,halt=null,answer=null,evaluations=0;const feedback=[],evaluated=new Map(),searchInfo={method:evaluateCandidate?'native-feedback':'bounded-counts',evaluations:0,improvementRounds:0,...(evaluateCandidate?{bestCandidate:null,rejectedBeforeMeasurement:{},targets:requirements.filter(r=>['rating','chemistry'].includes(r.key)).map(({key,operator,value})=>({key,operator,value}))}:{})};const selected=[],assets=new Set(),started=Date.now();

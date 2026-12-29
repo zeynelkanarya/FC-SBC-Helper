@@ -400,55 +400,92 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
     throw error;
    }
   }
-  async function scan(count,level){
-   const criteria=new runtime.UTSearchCriteriaDTO(),seen=new Set();
-   criteria.type=type;criteria.count=count;
-   if(level!=null)criteria.level=level;
+  const scans=[];
+  const requiredFound=()=>requiredIds?.length>0&&requiredIds.every(key=>players.has(String(key)));
+  function finish(verified,reason){
+   const details={...stall,requests,expectedPlayers:total,uniquePlayers:players.size,reason,scans};
+   const list=Object.assign([...players.values()],{scanReport:details});
+   if(verified)return list;
+   if(allowPartial&&players.size)return Object.assign(list,{partial:details});
+   throw Object.assign(Error('club-incomplete'),{clubRead:details});
+  }
+  async function scan(count,level,label){
+   const seen=new Set(),summary={group:label,pages:0,added:0,stop:'request-limit'};
+   scans.push(summary);
    offset=0;
    while(requests<200){
     if(requests)await pause(500);
-    current(challengeId);criteria.offset=offset;requests++;
+    current(challengeId);
+    const criteria=new runtime.UTSearchCriteriaDTO();
+    criteria.type=type;criteria.count=count;criteria.offset=offset;
+    if(level!=null)criteria.level=level;
+    requests++;summary.pages++;
     const result=await read('search',criteria);current(challengeId);
     const data=result.response||result.data;
     if(!Array.isArray(data?.items))throw Error('club-response-invalid');
-    const before=seen.size;
+    const before=seen.size,oldSize=players.size;
+    const tier={BRONZE:0,SILVER:1,GOLD:2}[label];
     for(const p of data.items)if(p?.type==='player'&&id(p.id)){
+     if(tier!=null&&Number.isInteger(p.rating)&&tier!==(p.rating<65?0:p.rating<75?1:2))summary.filterIgnored=true;
      seen.add(String(p.id));players.set(String(p.id),p);
     }
-    if(requiredIds?.length&&requiredIds.every(id=>players.has(id)))return true;
-    if(players.size===total||data.retrievedAll===true||data.endOfList===true||!data.items.length)return true;
-    if(seen.size===before){
+    summary.added+=players.size-oldSize;
+    summary.unique=seen.size;
+    if(requiredFound()){summary.stop='required-found';return true;}
+    if(summary.filterIgnored){summary.stop="filter-ignored";return false;}
+    if(data.items.length&&seen.size===before){
      stall={page:requests,offset,returned:data.items.length,level:level??null};
-     return false;
+     summary.stop='repeated-page';return false;
+    }
+    if(data.retrievedAll===true||data.endOfList===true||!data.items.length){
+     summary.stop=data.items.length?'end-marker':'empty';return true;
     }
     offset+=data.items.length;
    }
    return false;
   }
-  if(await scan(100))return [...players.values()];
-  // Some EA responses repeat the whole cached list without an end marker.
+  const ended=await scan(100,null,'ALL');
+  // A targeted recheck never establishes that other items are absent.
+  if(requiredFound())return finish(false,'required-found');
   const playerType=runtime.ClubItemTypeEnum?.PLAYERS??(typeof ClubItemTypeEnum!=='undefined'?ClubItemTypeEnum.PLAYERS:null);
   if(playerType!=null&&typeof service.getStats==='function'){
    await pause(500);current(challengeId);
    const stats=await read('stats');current(challengeId);
-   const n=(stats.response||stats.data)?.stats?.find(row=>row.type===playerType)?.count;
-   if(Number.isSafeInteger(n)&&n>=0)total=n;
+   const rows=(stats.response||stats.data)?.stats;
+   const raw=Array.isArray(rows)?rows.find(row=>String(row?.type)===String(playerType))?.count:null;
+   if(/^(0|[1-9]\d*)$/.test(String(raw))&&Number.isSafeInteger(Number(raw)))total=Number(raw);
   }
-  const complete=ended=>total==null?ended:players.size===total;
-  if(complete(false))return [...players.values()];
   const levels=runtime.SearchLevel||(typeof SearchLevel!=='undefined'?SearchLevel:null);
-  const groups=['BRONZE','SILVER','GOLD','SPECIAL'].map(key=>levels?.[key]);
-  if(groups.every(x=>x!=null)&&new Set(groups).size===4){
-   let ended=true;
-   for(const level of groups){
-    if(!await scan(100,level))ended=false;
-    if(complete(false)||requiredIds?.every(id=>players.has(id)))return [...players.values()];
-   }
-   if(complete(ended))return [...players.values()];
+  const names=['BRONZE','SILVER','GOLD','SPECIAL'];
+  const groups=names.filter(k=>levels?.[k]!=null);
+  const matches=()=>total!==null&&players.size===total;
+  const mismatch=total!==null&&!matches();
+  // An end marker may only describe the cached subset. Check every tier
+  // when the count is missing or inconsistent, including partially missing tiers.
+  const roster=[...players.values()];
+  const missingTier=groups.length>0&&(!roster.some(p=>p.rating<65)||
+   !roster.some(p=>p.rating>=65&&p.rating<75)||!roster.some(p=>p.rating>=75));
+  const suspect=ended&&(missingTier||(requiredIds?.length>0&&groups.length>0));
+  if(matches()&&!suspect)return finish(true,'count-verified');
+  if(ended&&total===null&&!groups.length){
+   if(roster.length<100)return finish(true,'end-marker');
+   // No independent count or tier service. Keep the inventory provisional.
+   return finish(false,'unverified');
   }
-  const details={...stall,requests,expectedPlayers:total,uniquePlayers:players.size};
-  if(allowPartial&&players.size>0)return Object.assign([...players.values()],{partial:details});
-  throw Object.assign(Error('club-incomplete'),{clubRead:details});
+  let allEnded=groups.length===names.length&&new Set(groups.map(k=>levels[k])).size===names.length;
+  for(const key of groups){
+   if(!await scan(100,levels[key],key))allEnded=false;
+   if(requiredFound())return finish(false,'required-found');
+   if(mismatch&&matches())return finish(true,'count-recovered');
+  }
+  if(ended&&requests<200&&((total!==null&&players.size<total)||(total===null&&!allEnded&&suspect))){
+   await scan(50,null,'RECHECK');
+   if(requiredFound())return finish(false,'required-found');
+  }
+  if(matches())return finish(true,'count-verified');
+  if(total===null&&allEnded)return finish(true,'tiers-verified');
+
+  return finish(false,total===null?'unverified':'count-mismatch');
  }
  // An incomplete inventory is sufficient to use a card, never to infer absence.
  async function confirmMissing(c,players,resources){
@@ -706,12 +743,12 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
    current(c.id);if(signature(c)!==initial)throw Error('squad-changed');
    let solution=result.status==='draft-found'?{solutionId:'ea-club-'+String(c.id),name:'Kulübünden EA doğrulanmış kadro',resolved:true,slots:result.candidates.map((card,slot)=>({slot,itemId:card.itemId,resourceId:card.resourceId,rating:card.rating}))}:null;
    let marketCompletion=null;
-   if(!solution&&request.nativeRules&&request.marketCompletion===true){
+   if(!solution&&request.nativeRules&&request.marketCompletion===true&&!players.partial){
     marketCompletion={queries:0,versions:0,checked:0,bestCandidate:null};
     solution=await completeFromMarket(c,(result.closest||[]).map(card=>byId.get(card.itemId)),request,initial,marketCompletion,preferredClubIds,requirements,[...byId.values()]);
    }
    if(repeatChild&&solution)solvedClubs.set(solution,{challenge:c,signature:initial,time:now(),players});
-   return {status:solution?'club-solution-ready':marketCompletion?.searchStatus==='totw-missing'||(!marketCompletion&&result.status==='totw-missing')?'totw-missing':players.partial?'club-incomplete':marketCompletion?.rejectedQuery?.status||(marketCompletion?.searchStatus==='search-limit'?'market-search-limit':marketCompletion?'market-completion-not-found':result.status),clubSearchStatus:result.status,clubComplete:!players.partial,clubRead:players.partial,challengeId:String(c.id),solution,validation:solution?'ea-native':null,clubPolicy:policy?.settings||null,clubPlayers:players.length,eligiblePlayers:byId.size,cardReport:(()=>{try{return cardDiagnostics(players,records,requirements,solver,blocked);}catch{return {status:"report-unavailable"};}})(),validated,nodes:result.nodes||0,elapsedMs:result.elapsedMs||0,search:result.search||null,marketCompletion,nativeRules:request.nativeRules===true,unparsedHints:request.unparsedRequirements||[],readOnly:true,spent:0};
+   return {status:solution?'club-solution-ready':marketCompletion?.searchStatus==='totw-missing'||(!marketCompletion&&result.status==='totw-missing')?'totw-missing':players.partial?'club-incomplete':marketCompletion?.rejectedQuery?.status||(marketCompletion?.searchStatus==='search-limit'?'market-search-limit':marketCompletion?'market-completion-not-found':result.status),clubSearchStatus:result.status,shortage:result.shortage,clubComplete:!players.partial,clubRead:players.partial||players.scanReport,challengeId:String(c.id),solution,validation:solution?'ea-native':null,clubPolicy:policy?.settings||null,clubPlayers:players.length,eligiblePlayers:byId.size,cardReport:(()=>{try{return cardDiagnostics(players,records,requirements,solver,blocked);}catch{return {status:"report-unavailable"};}})(),validated,nodes:result.nodes||0,elapsedMs:result.elapsedMs||0,search:result.search||null,marketCompletion,nativeRules:request.nativeRules===true,unparsedHints:request.unparsedRequirements||[],readOnly:true,spent:0};
   }catch(error){return {status:error.message,clubRead:error.clubRead,readOnly:true,spent:0};}finally{if(policy?.totw)policy=null;busy=false;stage='idle';}
  }
  function linkedClub(actual,source){

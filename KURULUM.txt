@@ -1,4 +1,4 @@
-FC SBC Helper 0.27.10 | Bilgisayarda Chrome kurulumu
+FC SBC Helper 0.27.11 | Bilgisayarda Chrome kurulumu
 
 EA, oyun içi otomasyonu yasaklıyor. Hesap veya transfer pazarı erişimin kısıtlanabilir.
 https://help.ea.com/en/articles/ea-sports-fc/fc-rules/

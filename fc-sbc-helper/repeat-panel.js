@@ -73,6 +73,17 @@
   'over-budget':'Bütçe bu çözüm için yetersiz.'
  };
  const describe=code=>reasons[code]||messages[code]||code;
+ function resultText(result){
+  const solver=result.iterations?.at(-1)?.solver,read=solver?.clubRead;
+  if(result.status==='club-incomplete'&&read?.uniquePlayers!=null){
+   return 'Kulüp taraması eksik. '+read.uniquePlayers+(read.expectedPlayers!=null?' / '+read.expectedPlayers:'')+' oyuncu okundu. Eksik kartlar doğrulanamadı.';
+  }
+  const gap=solver?.shortage;
+  if(gap&&result.status==='no-counts-candidate'){
+   return ({bronze:'Bronz',silver:'Gümüş',gold:'Altın'})[gap.quality]+' · Gereken '+gap.required+', okunan uygun oyuncu '+gap.available+'.';
+  }
+  return describe(result.status);
+ }
  const canSkip=code=>Object.hasOwn(reasons,code);
  const reopen=document.createElement('button'),dialog=document.createElement('dialog');
  reopen.textContent='Son favori sonuçlarını göster';reopen.hidden=true;
@@ -242,7 +253,7 @@
         step.transition?.conflicts?.length||step.quote?.plans?.some(p=>/reject|timeout|unknown/.test(p.reason||'')));
        const repaired=result.iterations?.some(step=>step.transition?.saveRejections?.some(r=>r.retryClubOnly));
        if(unsafe||(result.spent&&!repaired)||result.completed||!canSkip(result.status))throw Error(result.status);
-       item.errors.push(where+' · '+describe(result.status));
+       item.errors.push(where+' · '+resultText(result));
       }
      }
      if(item.errors.length)break;
@@ -269,7 +280,7 @@
    }
   }
  };
- const runner=globalThis.FCSBCRepeatRunner.create({send,onProgress:value=>{report=structuredClone(value);$('#repeatStatus').textContent=value.completed+'/'+value.requested+' gönderim · '+value.spent+' coin · '+(messages[value.status]||'İşlem durumu: '+value.status)+'.';$('#repeatReport').disabled=false;}});
+ const runner=globalThis.FCSBCRepeatRunner.create({send,onProgress:value=>{report=structuredClone(value);$('#repeatStatus').textContent=value.completed+'/'+value.requested+' gönderim · '+value.spent+' coin · '+(reasons[value.status]?resultText(value):messages[value.status]||'İşlem durumu: '+value.status)+'.';$('#repeatReport').disabled=false;}});
  $('#repeatCount').oninput=()=>{$('#repeatStart').textContent=$('#repeatCount').value+' kez çöz ve gönder';};
  $('#repeatStart').onclick=async()=>{
   if(runner.running)return;
