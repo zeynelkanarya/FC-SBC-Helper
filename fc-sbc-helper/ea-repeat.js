@@ -157,7 +157,7 @@ function create(runtime,{getChallenge,playableSlots,makeEngine,planScore,observe
   const clubOnly=request.sourceMode==='club';
   if(!clubOnly&&(!Number.isSafeInteger(request.budget)||request.budget<1||!Number.isSafeInteger(request.cap)||request.cap<1))return {status:'budget-required'};
   stopped=false;
-  session={favorite,score,totwApproval:request.totwApproval,setId:String(set.id),token:String(++sequence)+'-'+now(),challengeId:String(c.id),challenge:c,set,count:request.count,completed:0,spent:0,budget:clubOnly?0:request.budget,cap:clubOnly?1:request.cap,clubOnly,policy:JSON.stringify(request.clubPolicy||{}),used:new Set(),inventory:{},excluded:(request.excludedItemIds||[]).map(String)};
+  session={favorite,score,totwApproval:request.totwApproval,setId:String(set.id),token:String(++sequence)+'-'+now(),challengeId:String(c.id),challenge:c,set,count:request.count,completed:0,spent:0,budget:clubOnly?0:request.budget,cap:clubOnly?1:request.cap,clubOnly,policy:JSON.stringify(request.clubPolicy||{}),used:new Set(),inventory:{confirmed:new Set()},excluded:(request.excludedItemIds||[]).map(String)};
   return state(session,'repeat-ready',{repeatToken:session.token,title:String(c.name||'KKG')});
  }
  async function step(request){
@@ -322,7 +322,10 @@ function create(runtime,{getChallenge,playableSlots,makeEngine,planScore,observe
    // Only a confirmed submission can shrink the verified club snapshot.
    for(const id of used){
     s.used.add(id);
-    if(!purchased.has(id))s.inventory.remaining?.delete(id);
+    if(!purchased.has(id)){
+     s.inventory.confirmed.add(id);
+     s.inventory.remaining?.delete(id);
+    }
    }
    try{display?.confirmed();}catch{}display=null;
    const result=state(s,s.completed===s.count?'repeat-complete':'repeat-submitted',{submitted:true,execution:{...execution,usedPlayers},transition});

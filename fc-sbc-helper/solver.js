@@ -51,7 +51,10 @@ async function solve({requirements,records,unknownLines=[],unparsedRequirements=
  pool.sort((a,b)=>{for(const rule of groupRules){const field=dimensions[rule.key],counts=frequencies.get(field),delta=counts.get(String(b[field]))-counts.get(String(a[field]));if(delta)return delta;}return (a.preferenceRank||0)-(b.preferenceRank||0)||a.rating-b.rating||String(a.itemId).localeCompare(String(b.itemId));});
  const summary={...base,poolSize:pool.length,excluded,target};
  const totw=rules.find(r=>r.key==='totw'&&r.operator==='exact')?.value||0;
- if(totw&&actual(pool,'totw')<totw)return {...summary,status:'totw-missing'};
+ if(totw){
+  const available=new Set(pool.filter(card=>card.totw===true).map(card=>String(card.assetId))).size;
+  if(available<totw)return {...summary,status:'totw-missing',shortage:{quality:'totw',required:totw,available,missing:totw-available}};
+ }
  const distinct=new Set(pool.map(card=>String(card.assetId))).size;
  if(distinct<target){
   const tiers=['bronze','silver','gold'].filter((key,i)=>rules.filter(r=>r.key==='quality').every(r=>compare(i,r.operator,r.value)));
@@ -248,8 +251,17 @@ async function solve({requirements,records,unknownLines=[],unparsedRequirements=
 }
 function shortageText(gap){
  if(!gap||!(gap.required>gap.available))return '';
- const quality=({bronze:'bronz ',silver:'gümüş ',gold:'altın '})[gap.quality]||'';
+ const quality=({bronze:'bronz ',silver:'gümüş ',gold:'altın ',totw:'TOTW '})[gap.quality]||'';
  return (gap.required-gap.available)+' uygun '+quality+'oyuncu eksik. Gereken '+gap.required+', kullanılabilir '+gap.available+'.';
 }
-const api={solve,prepare,checks,shortageText};if(typeof module!=='undefined')module.exports=api;else globalThis.FCSBCSolver=api;
+function incompleteText(solver){
+ const read=solver?.clubRead;
+ if(read?.uniquePlayers==null)return '';
+ const gap=solver.shortage;
+ const status=gap?.missing>0?'Okunan kartlara göre '+shortageText(gap)+' ':'';
+ const initial=read.initialGap>0?' İlk taramadaki fark '+read.initialGap+' kart.':'';
+ const used=read.confirmedClubSubmissions?' Doğrulanan gönderimlerde '+read.confirmedClubSubmissions+' kulüp kartı kullanıldı.':'';
+ return status+'Tarama eksik. '+read.uniquePlayers+' oyuncu okundu.'+initial+used;
+}
+const api={solve,prepare,checks,shortageText,incompleteText};if(typeof module!=='undefined')module.exports=api;else globalThis.FCSBCSolver=api;
 })();

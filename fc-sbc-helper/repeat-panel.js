@@ -76,10 +76,10 @@
  function resultText(result){
   const solver=result.iterations?.at(-1)?.solver,read=solver?.clubRead;
   if(result.status==='club-incomplete'&&read?.uniquePlayers!=null){
-   return 'Kulüp taraması eksik. '+read.uniquePlayers+(read.expectedPlayers!=null?' / '+read.expectedPlayers:'')+' oyuncu okundu. Eksik kartlar doğrulanamadı.';
+   return globalThis.FCSBCSolver?.incompleteText?.(solver)||'Kulüp taraması eksik. '+read.uniquePlayers+(read.expectedPlayers!=null?' / '+read.expectedPlayers:'')+' oyuncu okundu. Eksik kartlar doğrulanamadı.';
   }
   const gap=solver?.shortage;
-  if(gap&&['no-counts-candidate','insufficient-eligible-cards'].includes(result.status)){
+  if(gap&&['no-counts-candidate','insufficient-eligible-cards','totw-missing'].includes(result.status)){
    return globalThis.FCSBCSolver?.shortageText?.(gap)||describe(result.status);
   }
   return describe(result.status);

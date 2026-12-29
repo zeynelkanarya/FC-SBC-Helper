@@ -95,7 +95,7 @@
     if(stopped)throw Error('cancelled');if(context().key!==task.key)throw Error('challenge-changed');
     if(report.clubSolver?.status==='club-solution-ready'&&String(report.clubSolver.challengeId)===String(snapshot.challengeId))loaded={...loaded,candidates:[report.clubSolver.solution],solutions:[report.clubSolver.solution]};
    }
-   if((clubOnly||marketOnly)&&!report.clubSolver?.solution&&!readOnly){report.status=report.clubSolver?.status||'club-solution-unavailable';$('#eaStatus').textContent=marketOnly&&['search-limit','no-native-candidate'].includes(report.status)?'Kulüp ve EA pazarı aramasında geçerli kadro bulunamadı. Coin harcanmadı.':(['insufficient-eligible-cards','no-counts-candidate'].includes(report.status)&&globalThis.FCSBCSolver?.shortageText?.(report.clubSolver?.shortage))||text({status:report.status});return;}
+   if((clubOnly||marketOnly)&&!report.clubSolver?.solution&&!readOnly){report.status=report.clubSolver?.status||'club-solution-unavailable';$('#eaStatus').textContent=marketOnly&&['search-limit','no-native-candidate'].includes(report.status)?'Kulüp ve EA pazarı aramasında geçerli kadro bulunamadı. Coin harcanmadı.':(report.status==='club-incomplete'&&globalThis.FCSBCSolver?.incompleteText?.(report.clubSolver))||(['insufficient-eligible-cards','no-counts-candidate','totw-missing'].includes(report.status)&&globalThis.FCSBCSolver?.shortageText?.(report.clubSolver?.shortage))||text({status:report.status});return;}
    if(stopped)throw Error('cancelled');if(context().key!==task.key)throw Error('challenge-changed');
    if(!marketOnly&&!report.clubSolver?.solution&&!loaded.solutions.length&&globalThis.FCSBCProviderService?.automatic){
     $('#eaStatus').textContent='Görev için alternatif çözümler bulunup okunuyor…';

@@ -389,7 +389,7 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
   return items.filter(p=>{const a=p.getAuctionData?.();return eligible(p,'market',marketPolicy)&&(!filter?.rarities||isTotw(p))&&(!filter?.club||linkedClub(p.teamId??p.clubId,filter.club))&&(!filter?.league||String(p.leagueId)===String(filter.league))&&(!filter?.nation||String(p.nationId)===String(filter.nation))&&(!resourceId||String(p.definitionId)===resourceId)&&money(a?.buyNowPrice)&&(!money(cap)||a.buyNowPrice<=cap)&&typeof a.getSecondsRemaining==='function'&&a.getSecondsRemaining()>0;}).sort((a,b)=>a.getAuctionData().buyNowPrice-b.getAuctionData().buyNowPrice);
  }
  function coins(){const currency=runtime.GameCurrency?.COINS;if(currency==null)throw Error('currency-unavailable');const value=runtime.services?.User?.getUser?.()?.getCurrency?.(currency)?.amount;if(!Number.isSafeInteger(value)||value<0)throw Error('currency-unavailable');return value;}
- async function loadClub(challengeId,allowPartial=false,requiredIds=null){
+ async function loadClub(challengeId,allowPartial=false,requiredIds=null,forSolver=false){
   const service=runtime.services?.Club;if(typeof service?.search!=='function')throw Error('club-read-unavailable');stage='reading-live-club';const players=new Map();let offset=0;
   const type=runtime.SearchType?.PLAYER??'player';
   let requests=0,total=null,stall=null;
@@ -407,6 +407,33 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
   const requiredFound=()=>requiredIds?.length>0&&requiredIds.every(key=>players.has(String(key)));
   function finish(verified,reason){
    const details={...stall,requests,expectedPlayers:total,uniquePlayers:players.size,reason,scans};
+   if(inventory&&!requiredIds){
+    // The first observed set is a comparison point, never proof of completeness.
+    if(!inventory.baseline){
+     inventory.baseline={reported:total,ids:new Set(players.keys())};
+    }
+    const base=inventory.baseline,used=inventory.confirmed||new Set();
+    let consumed=0,missing=0,added=0,stillListed=0;
+    for(const key of base.ids){
+     if(used.has(key))consumed++;
+     else if(!players.has(key))missing++;
+    }
+    for(const key of players.keys()){
+     if(used.has(key))stillListed++;
+     else if(!base.ids.has(key))added++;
+    }
+    Object.assign(details,{
+     initialReportedPlayers:base.reported,initialReadPlayers:base.ids.size,
+     initialGap:base.reported==null?null:base.reported-base.ids.size,
+     confirmedClubSubmissions:used.size,consumedFromInitial:consumed,
+     remainingFromInitial:base.ids.size-consumed,unexplainedMissing:missing,
+     newlyObserved:added,consumedStillListed:stillListed
+    });
+    if(stillListed){
+     verified=false;
+     details.reason='submitted-items-still-listed';
+    }
+   }
    if(verified&&inventory&&!requiredIds){
     if(total===players.size){
      inventory.original=total;
@@ -420,7 +447,7 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
    }
    const list=Object.assign([...players.values()],{scanReport:details});
    if(verified)return list;
-   if(allowPartial&&players.size)return Object.assign(list,{partial:details});
+   if(allowPartial&&(players.size||forSolver))return Object.assign(list,{partial:details});
    throw Object.assign(Error('club-incomplete'),{clubRead:details});
   }
   async function scan(count,level,label){
@@ -493,7 +520,7 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
    if(requiredFound())return finish(false,'required-found');
    if(mismatch&&matches())return finish(true,'count-recovered');
   }
-  if(!matches()&&ended&&requests<200&&((total!==null&&players.size<total)||(total===null&&!allEnded&&suspect))){
+  if(!matches()&&(ended||stall)&&requests<200&&((total!==null&&players.size<total)||(total===null&&!allEnded&&suspect))){
    await scan(50,null,'RECHECK');
    if(requiredFound())return finish(false,'required-found');
   }
@@ -741,7 +768,7 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
     const ordinary=requirements.filter(r=>r.key!=='totw');
     requirements.splice(0,requirements.length,...ordinary,{key:'totw',operator:'exact',value:policy.totw});
    }
-   const initial=signature(c),players=await loadClub(c.id,true);await refreshProtection(policy,players);current(c.id);const blocked=new Map(),byId=new Map(players.filter(p=>{const reason=eligibilityReason(p,'club');if(reason)blocked.set(p,reason);return !reason;}).map(p=>[String(p.id),p])),observedAt=new Date(now()).toISOString();let validated=0;
+   const initial=signature(c),players=await loadClub(c.id,true,null,true);await refreshProtection(policy,players);current(c.id);const blocked=new Map(),byId=new Map(players.filter(p=>{const reason=eligibilityReason(p,'club');if(reason)blocked.set(p,reason);return !reason;}).map(p=>[String(p.id),p])),observedAt=new Date(now()).toISOString();let validated=0;
    stage='solving-live-club';
    const records=[...byId.values()].map(p=>({totw:isTotw(p),itemId:String(p.id),resourceId:String(p.definitionId),assetId:id(p.assetId)||id(p.databaseId),positions:p.possiblePositions||p.basePossiblePositions||p.getBasePossiblePositions?.()||[],preferenceRank:policy?.rank(p)||0,rating:p.rating,clubId:p.teamId??p.clubId,nationId:p.nationId,leagueId:p.leagueId,game:27,itemType:'player',concept:false,loans:-1,protection:'unprotected',identitySource:'ea-club-model',observedAt}));
    const preferredClubIds=[];
@@ -763,7 +790,7 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
     solution=await completeFromMarket(c,(result.closest||[]).map(card=>byId.get(card.itemId)),request,initial,marketCompletion,preferredClubIds,requirements,[...byId.values()]);
    }
    if(repeatChild&&solution)solvedClubs.set(solution,{challenge:c,signature:initial,time:now(),players});
-   return {status:solution?'club-solution-ready':marketCompletion?.searchStatus==='totw-missing'||(!marketCompletion&&result.status==='totw-missing')?'totw-missing':players.partial?'club-incomplete':marketCompletion?.rejectedQuery?.status||(marketCompletion?.searchStatus==='search-limit'?'market-search-limit':marketCompletion?'market-completion-not-found':result.status),clubSearchStatus:result.status,shortage:players.partial?undefined:result.shortage,clubComplete:!players.partial,clubRead:players.partial||players.scanReport,challengeId:String(c.id),solution,validation:solution?'ea-native':null,clubPolicy:policy?.settings||null,clubPlayers:players.length,eligiblePlayers:byId.size,cardReport:(()=>{try{return cardDiagnostics(players,records,requirements,solver,blocked);}catch{return {status:"report-unavailable"};}})(),validated,nodes:result.nodes||0,elapsedMs:result.elapsedMs||0,search:result.search||null,marketCompletion,nativeRules:request.nativeRules===true,unparsedHints:request.unparsedRequirements||[],readOnly:true,spent:0};
+   return {status:solution?'club-solution-ready':players.partial?'club-incomplete':marketCompletion?.searchStatus==='totw-missing'||(!marketCompletion&&result.status==='totw-missing')?'totw-missing':marketCompletion?.rejectedQuery?.status||(marketCompletion?.searchStatus==='search-limit'?'market-search-limit':marketCompletion?'market-completion-not-found':result.status),clubSearchStatus:result.status,shortage:players.partial&&result.shortage?{...result.shortage,scope:"observed"}:result.shortage,clubComplete:!players.partial,clubRead:players.partial||players.scanReport,challengeId:String(c.id),solution,validation:solution?'ea-native':null,clubPolicy:policy?.settings||null,clubPlayers:players.length,eligiblePlayers:byId.size,cardReport:(()=>{try{return cardDiagnostics(players,records,requirements,solver,blocked);}catch{return {status:"report-unavailable"};}})(),validated,nodes:result.nodes||0,elapsedMs:result.elapsedMs||0,search:result.search||null,marketCompletion,nativeRules:request.nativeRules===true,unparsedHints:request.unparsedRequirements||[],readOnly:true,spent:0};
   }catch(error){return {status:error.message,clubRead:error.clubRead,readOnly:true,spent:0};}finally{if(policy?.totw)policy=null;busy=false;stage='idle';}
  }
  function linkedClub(actual,source){
