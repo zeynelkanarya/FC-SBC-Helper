@@ -390,7 +390,46 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
   return items.filter(p=>{const a=p.getAuctionData?.();return eligible(p,'market',marketPolicy)&&(!filter?.rarities||isTotw(p))&&(!filter?.club||linkedClub(p.teamId??p.clubId,filter.club))&&(!filter?.league||String(p.leagueId)===String(filter.league))&&(!filter?.nation||String(p.nationId)===String(filter.nation))&&(!resourceId||String(p.definitionId)===resourceId)&&money(a?.buyNowPrice)&&(!money(cap)||a.buyNowPrice<=cap)&&typeof a.getSecondsRemaining==='function'&&a.getSecondsRemaining()>0;}).sort((a,b)=>a.getAuctionData().buyNowPrice-b.getAuctionData().buyNowPrice);
  }
  function coins(){const currency=runtime.GameCurrency?.COINS;if(currency==null)throw Error('currency-unavailable');const value=runtime.services?.User?.getUser?.()?.getCurrency?.(currency)?.amount;if(!Number.isSafeInteger(value)||value<0)throw Error('currency-unavailable');return value;}
- async function loadClub(challengeId,allowPartial=false,requiredIds=null,forSolver=false){
+ let activeScan=null;
+ function stopClubScan(){
+  if(activeScan)activeScan.stop=true;
+  return {status:'cancelling'};
+ }
+ async function scanClub(){
+  if(busy||activeScan)return {status:'execution-busy'};
+  const persona=()=>{
+   const p=runtime.services?.User?.getUser?.()?.selectedPersona;
+   return id(typeof p==='object'?p?.id??p?.personaId:p);
+  };
+  const owner=persona();
+  if(!owner)return {status:'account-unavailable'};
+  const job={stop:false};activeScan=job;busy=true;
+  function guard(){
+   if(job.stop)throw Error('cancelled');
+   if(persona()!==owner)throw Error('account-unavailable');
+  }
+  try{
+   guard();
+   const cards=await loadClub(null,true,null,true,guard);
+   guard();
+   const counts={bronze:0,silver:0,gold:0,special:0,unknown:0};
+   for(const p of cards){
+    let special;
+    try{special=typeof p.isSpecial==='function'?p.isSpecial():p.isSpecial;}catch{}
+    if(special===true)counts.special++;
+    else if(special!==false||!Number.isInteger(p.rating)||p.rating<1||p.rating>99)counts.unknown++;
+    else if(p.rating<65)counts.bronze++;
+    else if(p.rating<75)counts.silver++;
+    else counts.gold++;
+   }
+   const read=cards.scanReport,expected=read.expectedPlayers;
+   const verified=!cards.partial&&expected!=null&&expected===cards.length;
+   return {status:'club-scan-result',verified,expected,read:cards.length,counts,
+    additional:read.recovery?.additionalPlayers||0,finishedAt:now()};
+  }catch(error){return {status:error.message||'club-read-unavailable'};}
+  finally{activeScan=null;busy=false;stage='idle';}
+ }
+ async function loadClub(challengeId,allowPartial=false,requiredIds=null,forSolver=false,guard=()=>current(challengeId)){
   const service=runtime.services?.Club;if(typeof service?.search!=='function')throw Error('club-read-unavailable');stage='reading-live-club';const players=new Map();let offset=0;
   const type=runtime.SearchType?.PLAYER??'player';
   let requests=0,total=null,stall=null;
@@ -461,7 +500,7 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
    offset=0;
    while(requests<200){
     if(requests)await pause(500);
-    current(challengeId);
+    guard();
     const criteria=new runtime.UTSearchCriteriaDTO();
     criteria.type=type;criteria.count=count;criteria.offset=offset;
     if(level!=null)criteria.level=level;
@@ -473,7 +512,7 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
     if(filter?.defs)criteria.defId=filter.defs.map(Number);
     if(filter?.min){criteria.ovrMin=filter.min;criteria.ovrMax=filter.max;}
     requests++;summary.pages++;
-    const result=await read('search',criteria);current(challengeId);
+    const result=await read('search',criteria);guard();
     const data=result.response||result.data;
     if(!Array.isArray(data?.items))throw Error('club-response-invalid');
     const before=seen.size,oldSize=players.size;
@@ -514,8 +553,8 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
   recovery.generalRead=players.size;
   const playerType=runtime.ClubItemTypeEnum?.PLAYERS??(typeof ClubItemTypeEnum!=='undefined'?ClubItemTypeEnum.PLAYERS:null);
   async function readTotal(){
-   await pause(500);current(challengeId);
-   const stats=await read('stats');current(challengeId);
+   await pause(500);guard();
+   const stats=await read('stats');guard();
    const rows=(stats.response||stats.data)?.stats;
    const raw=Array.isArray(rows)?rows.find(row=>String(row?.type)===String(playerType))?.count:null;
    if(/^(0|[1-9]\d*)$/.test(String(raw))&&Number.isSafeInteger(Number(raw)))total=Number(raw);
@@ -542,7 +581,7 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
   // Re-read the aggregate once. A cached count is not evidence of missing cards.
   if(mismatch&&typeof service.clubDao?.resetStatsCache==='function'&&
      (!inventory?.statsRefreshAt||now()-inventory.statsRefreshAt>=60000)){
-   current(challengeId);
+   guard();
    const previous=total;
    let reset=false;
    try{service.clubDao.resetStatsCache();reset=true;}catch{recovery.statsRefresh='unsupported';}
@@ -1011,7 +1050,7 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
    return {status:bidding?(error.definitive?'purchase-rejected':'purchase-outcome-unknown'):error.message};
   }finally{busy=false;}
  }
- return {monitor,playableSlots,repeat,scorePreview,scoreSelect,snapshot,prepare,execute,inspect,solveClub,resolveIdentities,sale,cancel:()=>{cancelled=true;prepared=null;repeatEngine?.cancel();return {status:'cancelling'};}};
+ return {scanClub,stopClubScan,monitor,playableSlots,repeat,scorePreview,scoreSelect,snapshot,prepare,execute,inspect,solveClub,resolveIdentities,sale,cancel:()=>{cancelled=true;prepared=null;repeatEngine?.cancel();return {status:'cancelling'};}};
 }
 const api={create};if(typeof module!=='undefined')module.exports=api;else {globalThis.FCSBCEAActionFactory=create;if(!globalThis.FCSBCEAAction)globalThis.FCSBCEAAction=create(globalThis);}
 })();

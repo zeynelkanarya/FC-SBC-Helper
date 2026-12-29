@@ -198,3 +198,56 @@ shell.addEventListener('toggle',()=>{summary.textContent=shell.open?'FC SBC Help
   finally{try{await send('stop',{key:job.key});}catch{}active=null;lock(false);}
  };
 })();
+
+(()=>{
+ const pane=document.getElementById('fc-sbc-helper-panel')?.shadowRoot?.querySelector('#helperMainPane');
+ if(!pane||pane.querySelector('#clubScan'))return;
+ const box=document.createElement('div');
+ box.innerHTML=`<style>
+ #clubScan{width:100%;margin:8px 0;font-weight:700}
+ #clubNumbers{background:#192f41;border:1px solid #35556b;border-radius:9px;padding:10px;margin-bottom:9px}
+ #clubNumbers strong{display:block;font-size:14px;color:#83e8da;margin-bottom:6px}
+ #clubNumbers small{display:block;color:#bdd0df;line-height:1.5;margin-top:6px}
+ #clubBreakdown{display:grid;grid-template-columns:1fr 1fr;gap:4px}
+ #clubBreakdown span{display:flex;justify-content:space-between;background:#102232;padding:6px;border-radius:5px}
+ </style><button type="button" id="clubScan">Kulübü tara</button>
+ <div aria-live="polite" role="status" id="clubNumbers" hidden></div>`;
+ pane.prepend(box);
+ const button=box.querySelector('#clubScan'),output=box.querySelector('#clubNumbers');
+ const send=action=>chrome.runtime.sendMessage({type:'fc-sbc-ea-'+action});
+ let scanning=false;
+ function render(result){
+  const messages={'execution-busy':'Başka bir işlem sürüyor. Bitince tekrar dene.','account-unavailable':'EA hesabı doğrulanamadı. Sayfayı yenile.','club-rejected':'EA tarama isteğini reddetti. Biraz bekleyip tekrar dene.','club-timeout':'EA yanıt vermedi. Daha sonra tekrar dene.',cancelled:'Tarama durduruldu.'};
+  if(result?.status!=='club-scan-result'){
+   output.textContent=messages[result?.status]||'Kulüp okunamadı. EA Web App’i yenileyip tekrar dene.';
+   return;
+  }
+  const {read,expected,counts,verified,additional}=result;
+  const title=document.createElement('strong'),grid=document.createElement('div'),note=document.createElement('small');
+  title.textContent='Okunan '+read+' · EA toplamı '+(expected??'bilinmiyor');
+  grid.id='clubBreakdown';
+  for(const [key,name] of Object.entries({bronze:'Bronz',silver:'Gümüş',gold:'Altın',special:'Özel',unknown:'Belirsiz'})){
+   if(key==='unknown'&&!counts[key])continue;
+   const cell=document.createElement('span'),number=document.createElement('b');
+   number.textContent=counts[key];cell.append(name,number);grid.append(cell);
+  }
+  const state=document.createElement('div');
+  state.style.color=verified?'#83e8da':'#ffda8a';
+  state.style.marginBottom='7px';
+  state.textContent=verified?'Oyuncu sayısı doğrulandı.':expected==null?'EA toplamı doğrulanamadı.':expected>read?'Tarama eksik. EA toplamıyla fark '+(expected-read)+' kart.':'EA toplamı ile okunan sayı uyuşmuyor.';
+  note.textContent=(additional?'Ek taramada '+additional+' kart bulundu. ':'')+'Özel kartlar ayrı sayılır. Sadece kulüpteki oyuncular dahildir. · '+new Date(result.finishedAt).toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit'});
+  output.replaceChildren(title,state,grid,note);
+ }
+ button.onclick=async()=>{
+  if(scanning){
+   button.disabled=true;output.textContent='Tarama durduruluyor…';
+   try{await send('club-scan-stop');}catch{}
+   return;
+  }
+  scanning=true;button.textContent='Taramayı durdur';output.hidden=false;
+  output.textContent='Kulüp taranıyor… Kartlar ve EA toplamı kontrol ediliyor.';
+  try{render(await send('club-scan'));}
+  catch{output.textContent='Bağlantı kesildi. Sayfayı yenileyip tekrar dene.';}
+  finally{scanning=false;button.disabled=false;button.textContent='Kulübü tara';}
+ };
+})();
