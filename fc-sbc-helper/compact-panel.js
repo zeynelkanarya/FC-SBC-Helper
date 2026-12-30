@@ -234,7 +234,7 @@ shell.addEventListener('toggle',()=>{summary.textContent=shell.open?'FC SBC Help
   const state=document.createElement('div');
   state.style.color=verified?'#83e8da':'#ffda8a';
   state.style.marginBottom='7px';
-  state.textContent=verified?'Oyuncu sayısı doğrulandı.':expected==null?'EA toplamı doğrulanamadı.':expected>read?'Tarama eksik. EA toplamıyla fark '+(expected-read)+' kart.':'EA toplamı ile okunan sayı uyuşmuyor.';
+  state.textContent=result.rejection?'EA ek taramayı reddetti. Okunan kartlar gösteriliyor.':verified?'Oyuncu sayısı doğrulandı.':expected==null?'EA toplamı doğrulanamadı.':expected>read?'Tarama eksik. EA toplamıyla fark '+(expected-read)+' kart.':'EA toplamı ile okunan sayı uyuşmuyor.';
   note.textContent=(additional?'Ek taramada '+additional+' kart bulundu. ':'')+'Özel kartlar ayrı sayılır. Sadece kulüpteki oyuncular dahildir. · '+new Date(result.finishedAt).toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit'});
   output.replaceChildren(title,state,grid,note);
  }

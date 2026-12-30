@@ -95,6 +95,11 @@
     if(stopped)throw Error('cancelled');if(context().key!==task.key)throw Error('challenge-changed');
     if(report.clubSolver?.status==='club-solution-ready'&&String(report.clubSolver.challengeId)===String(snapshot.challengeId))loaded={...loaded,candidates:[report.clubSolver.solution],solutions:[report.clubSolver.solution]};
    }
+   if(report.clubSolver?.clubRead?.marketBlocked&&!report.clubSolver.solution){
+    report.status='club-incomplete';
+    $('#eaStatus').textContent=globalThis.FCSBCSolver?.incompleteText?.(report.clubSolver)||'Ek tarama reddedildi. Alış yapılmadı.';
+    return;
+   }
    if((clubOnly||marketOnly)&&!report.clubSolver?.solution&&!readOnly){report.status=report.clubSolver?.status||'club-solution-unavailable';$('#eaStatus').textContent=marketOnly&&['search-limit','no-native-candidate'].includes(report.status)?'Kulüp ve EA pazarı aramasında geçerli kadro bulunamadı. Coin harcanmadı.':(report.status==='club-incomplete'&&globalThis.FCSBCSolver?.incompleteText?.(report.clubSolver))||(['insufficient-eligible-cards','no-counts-candidate','totw-missing'].includes(report.status)&&globalThis.FCSBCSolver?.shortageText?.(report.clubSolver?.shortage))||text({status:report.status});return;}
    if(stopped)throw Error('cancelled');if(context().key!==task.key)throw Error('challenge-changed');
    if(!marketOnly&&!report.clubSolver?.solution&&!loaded.solutions.length&&globalThis.FCSBCProviderService?.automatic){
@@ -129,6 +134,9 @@
     loaded=await loadSolutions(task);const candidates=loaded.candidates.filter(s=>!attempted.has(s.solutionId)).slice(0,3);if(!candidates.length)break;for(const s of candidates)attempted.add(s.solutionId);
     const identities=await send('resolve',{challengeId:snapshot.challengeId,solutions:candidates});report.alternativeIdentities=identities;if(stopped)throw Error('cancelled');if(context().key!==task.key)throw Error('challenge-changed');if(identities.status==='challenge-changed'||(identities.challengeId!=null&&String(identities.challengeId)!==String(snapshot.challengeId)))throw Error('challenge-changed');if(!['identities-resolved','identities-partial'].includes(identities.status))break;
     solutions=(identities.solutions||[]).filter(s=>s.resolved);if(!solutions.length)break;quote=await send('prepare',{totwApproval,challengeId:snapshot.challengeId,budget,cap,solutions,excludedItemIds});report.quote=quote;report.quoteAttempts.push(quote);
+   }
+   if(quote.clubRead?.marketBlocked&&quote.status!=='execution-ready'){
+    report.status=quote.status;$('#eaStatus').textContent=globalThis.FCSBCSolver?.incompleteText?.(quote)||'Ek tarama reddedildi. Alış yapılmadı.';return;
    }
    if(quote.status!=='execution-ready'){const reasons=[...new Set((quote.plans||[]).map(p=>p.reason).filter(Boolean))];$('#eaStatus').textContent=text(quote)+(reasons.length?' '+reasons.map(status=>text({status})).join(' '):'');return;}
    if(stopped)throw Error('cancelled');if(context().key!==task.key)throw Error('challenge-changed');

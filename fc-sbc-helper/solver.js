@@ -261,6 +261,7 @@ function incompleteText(solver){
  const status=gap?.missing>0?'Okunan kartlara göre '+shortageText(gap)+' ':'';
  const initial=read.initialGap>0?' İlk taramadaki fark '+read.initialGap+' kart.':'';
  const used=read.confirmedClubSubmissions?' Doğrulanan gönderimlerde '+read.confirmedClubSubmissions+' kulüp kartı kullanıldı.':'';
+ if(read.rejection)return status+'EA ek taramayı reddetti. '+read.uniquePlayers+' oyuncu okundu. Pazar alışı kapatıldı.'+initial+used;
  return status+'Tarama eksik. '+read.uniquePlayers+' oyuncu okundu.'+initial+used;
 }
 const api={solve,prepare,checks,shortageText,incompleteText};if(typeof module!=='undefined')module.exports=api;else globalThis.FCSBCSolver=api;

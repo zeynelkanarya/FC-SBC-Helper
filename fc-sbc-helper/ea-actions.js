@@ -425,7 +425,7 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
    const read=cards.scanReport,expected=read.expectedPlayers;
    const verified=!cards.partial&&expected!=null&&expected===cards.length;
    return {status:'club-scan-result',verified,expected,read:cards.length,counts,
-    additional:read.recovery?.additionalPlayers||0,finishedAt:now()};
+    additional:read.recovery?.additionalPlayers||0,rejection:read.rejection,finishedAt:now()};
   }catch(error){return {status:error.message||'club-read-unavailable'};}
   finally{activeScan=null;busy=false;stage='idle';}
  }
@@ -436,7 +436,16 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
   async function read(operation,criteria){
    try{return await observe(operation==='stats'?service.getStats():service.search(criteria),'club');}
    catch(error){
-    error.clubRead={operation,requests,offset:criteria?.offset??null,count:criteria?.count??null,level:criteria?.level??null,uniquePlayers:players.size,response:error.diagnostics||null};
+    const group=operation==='stats'?(recovery.generalRead!=null&&recovery.refreshRequested?'STATS_REFRESH':'STATS'):scans.at(-1)?.group;
+    const filters={};
+    if(criteria){
+     for(const key of ['type','level','ovrMin','ovrMax','excludeLimitedUse','excludeTimeEvo','isFavorite']){
+      const v=criteria[key];
+      if(v===null||typeof v==='boolean'||Number.isFinite(v)||(typeof v==='string'&&/^[a-z0-9_-]{1,40}$/i.test(v)))filters[key]=v;
+     }
+     if(Array.isArray(criteria.defId)&&criteria.defId.length)filters.defId=criteria.defId.slice(0,20).filter(v=>id(v));
+    }
+    error.clubRead={operation,group,filters,requests,offset:criteria?.offset??null,count:criteria?.count??null,level:criteria?.level??null,uniquePlayers:players.size,response:error.diagnostics||null};
     throw error;
    }
   }
@@ -547,6 +556,7 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
    }
    return false;
   }
+  async function collect(){
   const ended=await scan(100,null,'ALL');
   // A targeted recheck never establishes that other items are absent.
   if(requiredFound())return finish(false,'required-found');
@@ -586,6 +596,7 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
    let reset=false;
    try{service.clubDao.resetStatsCache();reset=true;}catch{recovery.statsRefresh='unsupported';}
    if(reset){
+    recovery.refreshRequested=true;
     if(inventory)inventory.statsRefreshAt=now();
     await readTotal();
     recovery.previousTotal=previous;
@@ -640,6 +651,20 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
   if(total===null&&allEnded)return finish(true,'tiers-verified');
 
   return finish(false,total===null?'unverified':'count-mismatch');
+  }
+  try{return await collect();}catch(error){
+   const failure=error.clubRead;
+   // Preserve valid rows on optional query rejection. Never suppress throttling,
+   // authentication failures, cancellation or a changed challenge/account.
+   if(!allowPartial||!players.size||error.message!=='club-rejected'||!failure||
+      [401,403,429].includes(Number(failure.response?.status)))throw error;
+   guard();
+   if(failure.operation==='search')scans.at(-1).stop='rejected';
+   const partial=finish(false,'supplemental-rejected');
+   partial.partial.rejection=failure;
+   partial.partial.marketBlocked=true;
+   return partial;
+  }
  }
  // An incomplete inventory is sufficient to use a card, never to infer absence.
  async function confirmMissing(c,players,resources){
@@ -657,7 +682,7 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
    await pause(500);current(c.id);
    let result;
    try{result=await observe(runtime.services.Club.search(criteria),'club');}
-   catch(error){error.clubRead={...details,response:error.diagnostics||null};throw error;}
+   catch(error){error.clubRead={...details,group:'VERIFY_VERSION',filters:{type:criteria.type,defId:[Number(resource)]},offset:0,count:100,response:error.diagnostics||null};throw error;}
    current(c.id);
    const data=result.response||result.data;
    if(!Array.isArray(data?.items)||data.items.some(p=>p?.type!=='player'||!id(p.id)||String(p.definitionId)!==resource))incomplete();
@@ -678,7 +703,7 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
    solvedClubs.delete(solution);
    const reuse=solvedClub&&request.solutions.length===1&&solvedClub.challenge===c&&solvedClub.signature===initial&&now()-solvedClub.time<5000;
    const available=reuse?solvedClub.players:await loadClub(c.id,true);
-   if(!request.clubOnly)await confirmMissing(c,available,request.solutions.flatMap(s=>s.slots.map(slot=>slot.resourceId)));
+   if(!request.clubOnly&&!available.partial?.marketBlocked)await confirmMissing(c,available,request.solutions.flatMap(s=>s.slots.map(slot=>slot.resourceId)));
    await refreshProtection(policy,available);current(c.id);available.sort((a,b)=>(policy?.rank(a)||0)-(policy?.rank(b)||0));
    for(const solution of request.solutions){
     if(!Array.isArray(solution.slots)||!solution.slots.length||solution.slots.length>11||solution.slots.some(s=>!id(s.resourceId)||s.identityConflict))throw Error('unresolved-identities');
@@ -687,6 +712,7 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
     for(const slot of solution.slots){
      current(c.id);const resourceId=String(slot.resourceId),owned=available.find(p=>eligible(p)&&(!slot.itemId||String(p.id)===String(slot.itemId))&&String(p.definitionId)===resourceId&&!used.has(String(p.id))&&(slot.rating==null||p.rating===slot.rating));
      if(owned){used.add(String(owned.id));lines.push({resourceId,item:owned,owned:true});continue;}
+     if(available.partial?.marketBlocked){reason="club-incomplete";failure={resourceId};break;}
      if(request.clubOnly||slot.itemId||(available.partial&&available.some(p=>String(p.definitionId)===resourceId))){reason='club-item-unavailable';failure={resourceId,itemId:slot.itemId||null};break;}
      const listings=await search(resourceId,request.cap,c.id),item=listings.find(p=>!used.has(String(p.id))&&(slot.rating==null||p.rating===slot.rating));
      if(!item){reason='market-player-unavailable';failure={resourceId,name:typeof slot.name==='string'?slot.name.slice(0,100):null,rating:slot.rating??null,cap:request.cap,market:lastSearch};break;}used.add(String(item.id));const price=item.getAuctionData().buyNowPrice;cost+=price;lines.push({resourceId,item,owned:false,price});await pause(500);
@@ -697,7 +723,7 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
    }
    current(c.id);if(signature(c)!==initial)throw Error('squad-changed');const viable=plans.filter(p=>!p.reason).sort((a,b)=>a.cost-b.cost),best=viable[0];
    if(best){prepared={...best,approvedPolicy:policy,clubOnly:request.clubOnly===true,token:String(++sequence)+'-'+now(),challengeId:String(c.id),createdAt:now(),budget:request.budget,cap:request.cap,signature:initial};}
-   return {status:best?'execution-ready':'no-executable-solution',token:prepared?.token||null,challengeId:String(c.id),clubPlayers:available.length,clubComplete:!available.partial,clubRead:available.partial,selectedSlots:best?best.lines.map((line,slot)=>({slot,resourceId:line.resourceId,rating:line.item.rating,...(line.owned?{itemId:String(line.item.id)}:{})})):[],ownedItemIds:best?best.lines.filter(l=>l.owned).map(l=>String(l.item.id)):[],clubPolicy:policy?.settings||null,plans:plans.map(p=>({solutionId:p.solutionId,name:p.name,replacements:p.replacements,cost:p.cost,owned:p.lines.filter(l=>l.owned).length,missing:p.lines.filter(l=>!l.owned).length,reason:p.reason,failure:p.failure,cards:p.reason?[]:p.lines.map(({item,owned,price,resourceId})=>({name:String(item._staticData?.commonName||item._staticData?.name||item.commonName||item.name||resourceId).slice(0,100),rating:item.rating,owned,price:price??null,eaAverage:item.isTradeable?.()===false?0:item.getMarketAverage?.()||null})),purchases:p.lines.filter(l=>!l.owned).map(l=>({resourceId:l.resourceId,name:String(l.item._staticData?.commonName||l.item._staticData?.name||l.item.commonName||l.item.name||l.resourceId).slice(0,100),price:l.price}))})),selectedSolutionId:best?.solutionId||null};
+   return {status:best?'execution-ready':available.partial?.marketBlocked?'club-incomplete':'no-executable-solution',token:prepared?.token||null,challengeId:String(c.id),clubPlayers:available.length,clubComplete:!available.partial,clubRead:available.partial,selectedSlots:best?best.lines.map((line,slot)=>({slot,resourceId:line.resourceId,rating:line.item.rating,...(line.owned?{itemId:String(line.item.id)}:{})})):[],ownedItemIds:best?best.lines.filter(l=>l.owned).map(l=>String(l.item.id)):[],clubPolicy:policy?.settings||null,plans:plans.map(p=>({solutionId:p.solutionId,name:p.name,replacements:p.replacements,cost:p.cost,owned:p.lines.filter(l=>l.owned).length,missing:p.lines.filter(l=>!l.owned).length,reason:p.reason,failure:p.failure,cards:p.reason?[]:p.lines.map(({item,owned,price,resourceId})=>({name:String(item._staticData?.commonName||item._staticData?.name||item.commonName||item.name||resourceId).slice(0,100),rating:item.rating,owned,price:price??null,eaAverage:item.isTradeable?.()===false?0:item.getMarketAverage?.()||null})),purchases:p.lines.filter(l=>!l.owned).map(l=>({resourceId:l.resourceId,name:String(l.item._staticData?.commonName||l.item._staticData?.name||l.item.commonName||l.item.name||l.resourceId).slice(0,100),price:l.price}))})),selectedSolutionId:best?.solutionId||null};
   }catch(error){return {status:error.message,market:lastSearch,...(error.clubRead?{clubRead:error.clubRead}:{})};}finally{if(policy?.totw)policy=null;busy=false;stage='idle';}
  }
  async function recheckSave(c,plan,actual,error){
@@ -739,6 +765,7 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
    // For an owned-only plan, verify each exact live item before saving.
    const requiredIds=plan.lines.every(l=>l.owned)?plan.lines.map(l=>String(l.item.id)):null;
    const actual=[],freshClub=await loadClub(c.id,true,requiredIds);
+   if(freshClub.partial?.marketBlocked&&!requiredIds)throw Object.assign(Error("club-incomplete"),{clubRead:freshClub.partial});
    await confirmMissing(c,freshClub,plan.lines.map(l=>l.resourceId));
    await refreshProtection(policy,freshClub);current(c.id);freshClub.sort((a,b)=>(policy?.rank(a)||0)-(policy?.rank(b)||0));if(plan.lines.some(l=>!eligible(l.item)))throw Error('club-policy-changed');
    const changed=plan.lines.filter(line=>line.owned&&!freshClub.some(p=>String(p.id)===String(line.item.id)&&String(p.definitionId)===line.resourceId&&eligible(p)));
