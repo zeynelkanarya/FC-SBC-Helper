@@ -21,6 +21,70 @@ const technical=root.querySelector('#eaInspect')?.closest('details');if(technica
 const execution=run.closest('details'),scorePanel=root.querySelector('#eaScorePreview')?.closest('details');if(execution){const intro=[...execution.children].find(n=>n.tagName==='P');if(intro&&intro.textContent.includes('Görevi aç'))intro.remove();const sourceLink=execution.querySelector('a[href*="futbin"]');if(sourceLink)devPane.append(sourceLink.closest('p'));}
 
 const style=document.createElement('style');style.textContent='[hidden]{display:none!important}section{width:310px}#helperShell>summary{font-weight:700;list-style:none;padding:4px 0;cursor:pointer}#helperShell[open]>summary{margin-bottom:12px}input[type=checkbox]{width:auto;margin-right:7px}details:not(#helperShell)>summary{color:#b9dad8}';root.append(style);
+// Keep the panel attached to the closest edges as its contents grow or collapse.
+{
+ const storage=globalThis.FCSBCAccountStorage,key='helperPositionV1';
+ let anchor=null,drag=null,suppressClick=false;
+ summary.title='Taşımak için sürükle, açıp kapatmak için tıkla';
+ style.textContent+='#helperShell>summary{cursor:grab;touch-action:none;user-select:none;position:sticky;top:-14px;background:#101b29;z-index:2}#helperShell>summary::before{content:"";display:inline-block;width:10px;height:14px;margin-right:8px;vertical-align:-2px;background:radial-gradient(circle,#77c7c1 1.2px,transparent 1.5px) 0 0/5px 5px}#helperShell>summary[data-moving]{cursor:grabbing}';
+ section.style.maxWidth='calc(100vw - 16px)';
+ function bounds(){
+  return {x:Math.max(0,document.documentElement.clientWidth-host.offsetWidth),y:Math.max(0,document.documentElement.clientHeight-host.offsetHeight)};
+ }
+ const clamp=(n,max)=>Math.max(0,Math.min(max,n));
+ function place(x,y){
+  host.style.bottom='auto';host.style.left=x+'px';host.style.top=y+'px';
+ }
+ function restore(){
+  if(drag)return;
+  const area=bounds();
+  const pos=anchor||{right:false,bottom:true,x:18,y:20};
+  place(clamp(pos.right?area.x-pos.x:pos.x,area.x),clamp(pos.bottom?area.y-pos.y:pos.y,area.y));
+ }
+ summary.addEventListener('pointerdown',e=>{
+  if(!e.isPrimary||e.button!==0||drag)return;
+  suppressClick=false;
+  const rect=host.getBoundingClientRect();
+  summary.setPointerCapture(e.pointerId);
+  drag={id:e.pointerId,x:e.clientX,y:e.clientY,left:rect.left,top:rect.top,moved:false};
+ });
+ function move(e){
+  if(!drag||drag.id!==e.pointerId)return;
+  const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+  if(!drag.moved&&Math.hypot(dx,dy)<5)return;
+  drag.moved=true;summary.dataset.moving='';
+  const area=bounds();
+  place(clamp(drag.left+dx,area.x),clamp(drag.top+dy,area.y));
+ }
+ summary.addEventListener('pointermove',move);
+ function finish(e){
+  if(!drag||drag.id!==e.pointerId)return;
+  if(e.type==='pointerup')move(e);
+  const dropped=drag.moved&&e.type==='pointerup';
+  drag=null;delete summary.dataset.moving;
+  if(dropped){
+   suppressClick=true;
+   const area=bounds(),rect=host.getBoundingClientRect();
+   const right=rect.left>area.x/2,bottom=rect.top>area.y/2;
+   anchor={right,bottom,x:Math.max(0,right?area.x-rect.left:rect.left),y:Math.max(0,bottom?area.y-rect.top:rect.top)};
+   storage?.set({[key]:anchor}).catch(()=>{});
+  }
+  restore();
+ }
+ for(const event of ['pointerup','pointercancel','lostpointercapture'])summary.addEventListener(event,finish);
+ summary.addEventListener('click',e=>{
+  if(suppressClick&&e.detail>0){e.preventDefault();e.stopPropagation();}
+  suppressClick=false;
+ },true);
+ window.addEventListener('resize',restore);
+ new ResizeObserver(restore).observe(host);
+ storage?.get(key).then(saved=>{
+  const p=saved[key];
+  if(!anchor&&p&&typeof p.right==='boolean'&&typeof p.bottom==='boolean'&&Number.isFinite(p.x)&&Number.isFinite(p.y)){
+   anchor=p;restore();
+  }
+ }).catch(()=>{});
+}
 const inventory=document.getElementById('fc-sbc-inventory');if(inventory){inventory.style.display='none';const details=document.createElement('details'),title=document.createElement('summary'),toggle=document.createElement('button');title.textContent='Kulüp aktarımı';toggle.textContent='Kulüp aktarım panelini aç';toggle.onclick=()=>{inventory.style.display=inventory.style.display==='none'?'block':'none';const d=inventory.shadowRoot?.querySelector('details');if(d)d.open=true;};details.append(title,toggle);devPane.append(details);}
 const controls=document.createElement('div');controls.id='fc-sbc-native-actions';controls.style.cssText='margin:8px 0;display:grid;gap:6px';
 const solve=document.createElement('button'),preview=document.createElement('button'),settings=document.createElement('button'),note=document.createElement('p');
