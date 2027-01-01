@@ -122,7 +122,12 @@ function create(runtime,{getChallenge,playableSlots,makeEngine,planScore,observe
    }))};
   }catch(e){return {status:e.message};}
  }
+ function account(){
+  const p=runtime.services?.User?.getUser?.()?.selectedPersona;
+  return String(p?.id??p?.personaId??p??'');
+ }
  function check(s,refreshing=false){
+  if(account()!==s.owner)fail('account-unavailable');
   if(stopped)fail('cancelled');
   if(s.favorite){
    const set=runtime.services.SBC.repository.getSetById(Number(s.setId));
@@ -157,7 +162,7 @@ function create(runtime,{getChallenge,playableSlots,makeEngine,planScore,observe
   const clubOnly=request.sourceMode==='club';
   if(!clubOnly&&(!Number.isSafeInteger(request.budget)||request.budget<1||!Number.isSafeInteger(request.cap)||request.cap<1))return {status:'budget-required'};
   stopped=false;
-  session={favorite,score,totwApproval:request.totwApproval,setId:String(set.id),token:String(++sequence)+'-'+now(),challengeId:String(c.id),challenge:c,set,count:request.count,completed:0,spent:0,budget:clubOnly?0:request.budget,cap:clubOnly?1:request.cap,clubOnly,policy:JSON.stringify(request.clubPolicy||{}),used:new Set(),inventory:{confirmed:new Set()},excluded:(request.excludedItemIds||[]).map(String)};
+  session={owner:account(),favorite,score,totwApproval:request.totwApproval,setId:String(set.id),token:String(++sequence)+'-'+now(),challengeId:String(c.id),challenge:c,set,count:request.count,completed:0,spent:0,budget:clubOnly?0:request.budget,cap:clubOnly?1:request.cap,clubOnly,policy:JSON.stringify(request.clubPolicy||{}),used:new Set(),inventory:{confirmed:new Set()},excluded:(request.excludedItemIds||[]).map(String)};
   return state(session,'repeat-ready',{repeatToken:session.token,title:String(c.name||'KKG')});
  }
  async function step(request){
@@ -171,7 +176,7 @@ function create(runtime,{getChallenge,playableSlots,makeEngine,planScore,observe
    const lookup=()=>sbc.repository.getSetById(Number(s.setId));
    if(s.completed){
     // EA can evict all sets and clear the submitted squad on first completion.
-    stage='reload-set';
+    stage='reload-set';await pause(1000);check(s,true);
     if(!lookup()||sbc.isCacheExpired?.()===true){
      if(typeof sbc.requestSets!=='function')fail('repeat-set-unavailable');
      transition.setsReloaded=true;
@@ -235,15 +240,18 @@ function create(runtime,{getChallenge,playableSlots,makeEngine,planScore,observe
    const text=(s.challenge.eligibilityRequirements||[]).map(r=>r.buildString?.()||'').join('\n');
    const parsed=parseRules(text);
    const requirements=[...(parsed?.requirements||[]).filter(r=>r.key!=='players'),{key:'players',operator:'exact',value:count}];
-   let repairing=false;
+   let repairing=false,rejectedSquad=null;
    for(let attempt=0;attempt<3;attempt++){
    check(s);stage='solve';submissionStarted=false;execution=null;
    const remaining=s.budget-s.spent;
    const clubOnly=s.clubOnly||repairing;
    if(!clubOnly&&remaining<=0)fail('over-budget');
-   const input={totwApproval:s.totwApproval,challengeId:s.challengeId,clubOnly,clubPolicy:request.clubPolicy,budget:clubOnly?1:remaining,cap:s.cap,excludedItemIds:[...s.excluded,...s.used]};
+   const input={rejectedSquad,totwApproval:s.totwApproval,challengeId:s.challengeId,clubOnly,clubPolicy:request.clubPolicy,budget:clubOnly?1:remaining,cap:s.cap,excludedItemIds:[...s.excluded,...s.used]};
    const solved=await child.solveClub({...input,requirements,nativeRules:true,marketCompletion:!clubOnly});check(s);
    if(solved.status!=='club-solution-ready'||!solved.solution)return stop(s,solved.status,{solver:solved,transition});
+   if(rejectedSquad&&!solved.solution.slots?.some(slot=>slot.itemId&&!rejectedSquad.includes(String(slot.itemId)))){
+    return stop(s,'save-rejected',{transition,submitted:false,canSkipSave:true,response:transition.saveRejections.at(-1).failure.response});
+   }
    if(solved.clubRead)transition.clubRead=solved.clubRead;
    if(solved.cardReport){
     const {eliminated,...summary}=solved.cardReport;
@@ -267,8 +275,16 @@ function create(runtime,{getChallenge,playableSlots,makeEngine,planScore,observe
     const rejected={attempt:attempt+1,failure,spent:execution.spent,purchases:execution.purchases};
     (transition.saveRejections??=[]).push(rejected);
     const invalid=(recheck?.invalidItemIds||[]).filter(id=>!s.excluded.includes(id));
-    if(safe&&!repairing&&invalid.length&&attempt<2&&s.excluded.length+s.used.size+invalid.length<=10000){
+    const previous=recheck?.attempted?.map(p=>String(p.itemId))||[];
+    const alternate=!invalid.length&&recheck?.canChangeSquad===true&&previous.length===count&&new Set(previous).size===count;
+    if(safe&&!repairing&&(invalid.length||alternate)&&attempt<2&&s.excluded.length+s.used.size+invalid.length<=10000){
      check(s);
+     stage='refresh-after-rejection';
+     await observe(sbc.loadChallenge(s.challenge),'repeat-load');check(s);
+     if(s.challenge.isCompleted?.()===true||s.challenge.squad.getNumOfRequiredPlayers()!==count||
+        (s.challenge.eligibilityRequirements||[]).map(r=>r.buildString?.()||'').join('\n')!==text)fail('challenge-changed');
+     if(alternate)rejectedSquad=previous;
+     rejected.repair=alternate?'different-squad':'replace-invalid';
      s.excluded.push(...invalid);repairing=true;rejected.retryClubOnly=true;
      continue;
     }

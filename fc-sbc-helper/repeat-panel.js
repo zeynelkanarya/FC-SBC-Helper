@@ -74,6 +74,15 @@
  };
  const describe=code=>reasons[code]||messages[code]||code;
  function resultText(result){
+  if(result.status==='save-rejected'){
+   const step=result.iterations?.at(-1),response=step?.response||step?.execution?.failure?.response||{};
+   const codes=[response.status,response.errorCode??response.code].filter(v=>v!=null);
+   const suffix=codes.length?' (EA '+codes.join(' / ')+')':'';
+   if(codes.some(v=>Number(v)===429))return 'EA işlem sınırına ulaşıldı. Gönderim durdu'+suffix;
+   if(codes.some(v=>[401,403,458,459].includes(Number(v))))return 'EA erişimi reddetti. Oturumu kontrol et'+suffix;
+   if(step?.transition?.saveRejections?.some(r=>r.retryClubOnly))return 'Kulüp kartlarıyla yeniden denendi. Kadro kaydedilemedi'+suffix;
+   return describe(result.status)+suffix;
+  }
   const solver=result.iterations?.at(-1)?.solver,read=solver?.clubRead;
   if(result.status==='club-incomplete'&&read?.uniquePlayers!=null){
    return globalThis.FCSBCSolver?.incompleteText?.(solver)||'Kulüp taraması eksik. '+read.uniquePlayers+(read.expectedPlayers!=null?' / '+read.expectedPlayers:'')+' oyuncu okundu. Eksik kartlar doğrulanamadı.';
@@ -280,7 +289,7 @@
    }
   }
  };
- const runner=globalThis.FCSBCRepeatRunner.create({send,onProgress:value=>{report=structuredClone(value);$('#repeatStatus').textContent=value.completed+'/'+value.requested+' gönderim · '+value.spent+' coin · '+(reasons[value.status]?resultText(value):messages[value.status]||'İşlem durumu: '+value.status).replace(/\.$/,'')+'.';$('#repeatReport').disabled=false;}});
+ const runner=globalThis.FCSBCRepeatRunner.create({send,onProgress:value=>{report=structuredClone(value);$('#repeatStatus').textContent=value.completed+'/'+value.requested+' gönderim · '+value.spent+' coin · '+((value.status==='save-rejected'||reasons[value.status])?resultText(value):messages[value.status]||'İşlem durumu: '+value.status).replace(/\.$/,'')+'.';$('#repeatReport').disabled=false;}});
  $('#repeatCount').oninput=()=>{$('#repeatStart').textContent=$('#repeatCount').value+' kez çöz ve gönder';};
  $('#repeatStart').onclick=async()=>{
   if(runner.running)return;

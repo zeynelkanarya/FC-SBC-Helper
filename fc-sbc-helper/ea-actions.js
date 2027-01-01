@@ -257,8 +257,8 @@ function create(runtime,{now=()=>Date.now(),pause=ms=>new Promise(r=>setTimeout(
  for(const [key,value] of Object.entries({status:result?.status??data?.status,errorCode:result?.error?.code??data?.error?.code??data?.errorCode,code:result?.code??data?.code,reason:result?.error?.reason??data?.reason})){
   if(Number.isSafeInteger(value)||(typeof value==='string'&&/^[a-zA-Z0-9_.-]{1,64}$/.test(value)))error.diagnostics[key]=value;
  }
- const violations=[data?.itemViolations,result?.error?.itemViolations,data?.error?.itemViolations].filter(Array.isArray).flat();
- error.diagnostics.conflictingItemIds=[...new Set(violations.flatMap(v=>Array.isArray(v?.itemIds)?v.itemIds.map(id).filter(Boolean):[]))].slice(0,100);
+ const violations=[result?.itemViolations,result?.data?.itemViolations,result?.response?.itemViolations,result?.error?.itemViolations,data?.error?.itemViolations].filter(Array.isArray).flat();
+ error.diagnostics.conflictingItemIds=[...new Set(violations.flatMap(v=>Array.isArray(v?.itemIds)?v.itemIds.map(id).filter(Boolean):[id(v?.itemId)].filter(Boolean)))].slice(0,100);
 }
 if(label==='submit'&&Number(result?.status)===409&&Array.isArray(result?.data?.itemViolations)){
  const violations=result.data.itemViolations;
@@ -395,12 +395,12 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
   if(activeScan)activeScan.stop=true;
   return {status:'cancelling'};
  }
- async function scanClub(){
-  if(busy||activeScan)return {status:'execution-busy'};
-  const persona=()=>{
+ function persona(){
    const p=runtime.services?.User?.getUser?.()?.selectedPersona;
    return id(typeof p==='object'?p?.id??p?.personaId:p);
-  };
+  }
+ async function scanClub(){
+  if(busy||activeScan)return {status:'execution-busy'};
   const owner=persona();
   if(!owner)return {status:'account-unavailable'};
   const job={stop:false};activeScan=job;busy=true;
@@ -429,7 +429,13 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
   }catch(error){return {status:error.message||'club-read-unavailable'};}
   finally{activeScan=null;busy=false;stage='idle';}
  }
- async function loadClub(challengeId,allowPartial=false,requiredIds=null,forSolver=false,guard=()=>current(challengeId)){
+ async function loadClub(challengeId,allowPartial=false,requiredIds=null,forSolver=false,check=()=>current(challengeId)){
+  const owner=persona();
+  function guard(){
+   check();
+   if(persona()!==owner)throw Error('account-unavailable');
+  }
+  guard();
   const service=runtime.services?.Club;if(typeof service?.search!=='function')throw Error('club-read-unavailable');stage='reading-live-club';const players=new Map();let offset=0;
   const type=runtime.SearchType?.PLAYER??'player';
   let requests=0,total=null,stall=null;
@@ -449,12 +455,26 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
     throw error;
    }
   }
-  const scans=[],recovery={};
+  const scans=[],recovery={},stale=new Set(),conflicts=new Set();
+  // Live results are keyed by the club item, never by player or version.
+  function merge(p,summary){
+   const key=id(p?.id),def=id(p?.definitionId);
+   if(p?.type!=='player'||!key||!def||p.concept===true){
+    summary.invalid=(summary.invalid||0)+1;return;
+   }
+   if(inventory?.confirmed?.has(key)){stale.add(key);return;}
+   const old=players.get(key);
+   if(old&&String(old.definitionId)!==def){conflicts.add(key);players.delete(key);}
+   if(conflicts.has(key))return;
+   if(!old||Number.isInteger(p.rating)||!Number.isInteger(old.rating))players.set(key,p);
+  }
   // A stale count is safe to reconcile only when the entire remaining ID set matches.
   const reconciled=()=>inventory?.remaining&&total===inventory.original&&total>players.size&&
    players.size===inventory.remaining.size&&[...players.keys()].every(key=>inventory.remaining.has(key));
   const requiredFound=()=>requiredIds?.length>0&&requiredIds.every(key=>players.has(String(key)));
   function finish(verified,reason){
+   if(conflicts.size){verified=false;reason='conflicting-items';recovery.conflictingItems=conflicts.size;}
+   if(stale.size)recovery.ignoredSubmitted=stale.size;
    const details={...stall,requests,expectedPlayers:total,uniquePlayers:players.size,reason,scans,recovery};
    if(inventory&&!requiredIds){
     // The first observed set is a comparison point, never proof of completeness.
@@ -462,7 +482,7 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
      inventory.baseline={reported:total,ids:new Set(players.keys())};
     }
     const base=inventory.baseline,used=inventory.confirmed||new Set();
-    let consumed=0,missing=0,added=0,stillListed=0;
+    let consumed=0,missing=0,added=0,stillListed=stale.size;
     for(const key of base.ids){
      if(used.has(key))consumed++;
      else if(!players.has(key))missing++;
@@ -478,7 +498,7 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
      remainingFromInitial:base.ids.size-consumed,unexplainedMissing:missing,
      newlyObserved:added,consumedStillListed:stillListed
     });
-    if(stillListed){
+    if(stillListed&&!reconciled()&&total!==players.size){
      verified=false;
      details.reason='submitted-items-still-listed';
     }
@@ -506,18 +526,17 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
   async function scan(count,level,label,filter=null){
    const seen=new Set(),summary={group:label,pages:0,added:0,stop:'request-limit'};
    scans.push(summary);
-   offset=0;
-   while(requests<200){
+   offset=filter?.start||0;
+   while(requests<200&&summary.pages<(filter?.limit||200)){
     if(requests)await pause(500);
     guard();
     const criteria=new runtime.UTSearchCriteriaDTO();
     criteria.type=type;criteria.count=count;criteria.offset=offset;
     if(level!=null)criteria.level=level;
-    if(filter?.max){
-     criteria.excludeLimitedUse=false;
-     criteria.excludeTimeEvo=false;
-     criteria.isFavorite=null;
-    }
+    if(filter?.order!=null){criteria.sortBy=filter.by;criteria.sort=filter.order;}
+    if(filter?.max||'excludeLimitedUse' in criteria)criteria.excludeLimitedUse=false;
+    if(filter?.max||'excludeTimeEvo' in criteria)criteria.excludeTimeEvo=false;
+    if(filter?.max||'isFavorite' in criteria)criteria.isFavorite=null;
     if(filter?.defs)criteria.defId=filter.defs.map(Number);
     if(filter?.max){if(filter.min)criteria.ovrMin=filter.min;criteria.ovrMax=filter.max;}
     requests++;summary.pages++;
@@ -526,7 +545,8 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
     if(!Array.isArray(data?.items))throw Error('club-response-invalid');
     const before=seen.size,oldSize=players.size;
     const tier={BRONZE:0,SILVER:1,GOLD:2}[label];
-    for(const p of data.items)if(p?.type==='player'&&id(p.id)){
+    for(const p of data.items)if(p?.type==='player'){
+     if(!id(p.id)){summary.invalid=(summary.invalid||0)+1;continue;}
      if(filter?.defs){
       const def=id(p.definitionId);
       if(!filter.defs.includes(def)){summary.filterIgnored=true;continue;}
@@ -536,10 +556,14 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
       summary.filterIgnored=true;continue;
      }
      if(tier!=null&&Number.isInteger(p.rating)&&tier!==(p.rating<65?0:p.rating<75?1:2))summary.filterIgnored=true;
-     seen.add(String(p.id));players.set(String(p.id),p);
+     seen.add(String(p.id));merge(p,summary);
     }
     summary.added+=players.size-oldSize;
     summary.unique=seen.size;
+    if(data.items.length>count)summary.oversized=true;
+    if(label!=='ALL'&&total!=null&&players.size===total&&!requiredIds?.length&&oldSize<total){
+     summary.stop='count-reached';return true;
+    }
     if(requiredFound()){summary.stop='required-found';return true;}
     if(filter?.hints&&[...filter.hints].every(([key,def])=>!filter.defs.includes(def)||players.has(key))){
      summary.stop='ids-verified';return true;
@@ -552,8 +576,13 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
     if(data.retrievedAll===true||data.endOfList===true||!data.items.length){
      summary.stop=data.items.length?'end-marker':'empty';return true;
     }
-    offset+=data.items.length;
+    // A cumulative response can contain the entire prefix again.
+    const fresh=seen.size-before;
+    if(offset>0&&fresh>0&&fresh<data.items.length&&before===offset&&seen.size===data.items.length){
+     offset+=fresh;summary.cumulative=true;
+    }else offset+=data.items.length;
    }
+   if(requests<200)summary.stop='probe-limit';
    return false;
   }
   async function collect(){
@@ -583,7 +612,7 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
    !roster.some(p=>p.rating>=65&&p.rating<75)||!roster.some(p=>p.rating>=75));
   const suspect=ended&&(missingTier||(requiredIds?.length>0&&groups.length>0));
   if(matches()&&!suspect)return finish(true,'count-verified');
-  if(ended&&total===null&&!groups.length){
+  if(ended&&total===null&&!groups.length&&!scans[0].invalid&&!stale.size){
    if(roster.length<100)return finish(true,'end-marker');
    // No independent count or tier service. Keep the inventory provisional.
    return finish(false,'unverified');
@@ -602,6 +631,26 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
     recovery.previousTotal=previous;
     recovery.refreshedTotal=total;
     if(matches())return finish(true,'count-refreshed');
+   }
+  }
+  // A cached page may contain hundreds of items despite count=100.
+  // Test the requested cursor once, then use independent orderings.
+  const short=()=>total!=null?players.size<total:!ended;
+  if(short()&&scans[0].oversized&&scans[0].pages===2&&scans[0].stop==='repeated-page'){
+   await scan(100,null,'CURSOR',{start:100,limit:1});
+   if(requiredFound())return finish(false,'required-found');
+   if(matches())return finish(true,'cursor-recovered');
+  }
+  const sorts=runtime.SearchSortType||(typeof SearchSortType!=='undefined'?SearchSortType:null);
+  const orders=runtime.SearchSortOrder||(typeof SearchSortOrder!=='undefined'?SearchSortOrder:null);
+  if(short()&&sorts&&orders){
+   const before=players.size;
+   for(const [label,by,order] of [['LOW_FIRST',sorts.RATING,orders.ASCENDING],['NEW_FIRST',sorts.RECENCY,orders.DESCENDING]]){
+    if(by==null||order==null||requests>=200)continue;
+    await scan(100,null,label,{by,order,limit:Math.min(30,Math.ceil((total||players.size)/100)+2)});
+    recovery.addedBySort=players.size-before;
+    if(requiredFound())return finish(false,'required-found');
+    if(matches())return finish(true,'order-recovered');
    }
   }
   // The local club is a source of search hints only. Never merge cached objects.
@@ -648,7 +697,7 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
    }
   }
   if(matches())return finish(true,'count-verified');
-  if(total===null&&allEnded)return finish(true,'tiers-verified');
+  if(total===null&&allEnded&&!scans.some(s=>s.invalid)&&!stale.size)return finish(true,'tiers-verified');
 
   return finish(false,total===null?'unverified':'count-mismatch');
   }
@@ -695,7 +744,7 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
   if(busy)return {status:'execution-busy'};busy=true;cancelled=false;prepared=null;spent=0;operationChallenge=null;lastSearch=null;excluded=new Set((Array.isArray(request?.excludedItemIds)?request.excludedItemIds:[]).slice(0,10000).map(id).filter(Boolean));
   try{
    if(!money(request?.budget)||!money(request?.cap))throw Error('budget-required');const c=current(request.challengeId),caps=snapshot().capabilities;operationChallenge=c;
-   if((!request.clubOnly&&!caps.market)||!caps.fill)throw Error('ea-capability-unavailable');const initial=signature(c),plans=[];
+   if((!request.clubOnly&&!caps.market)||!caps.fill)throw Error('ea-capability-unavailable');const initial=signature(c),owner=persona(),plans=[];
    if(!Array.isArray(request.solutions)||!request.solutions.length||request.solutions.length>3)throw Error('invalid-solutions');
    if(request.solutions.some(s=>!Array.isArray(s.slots)||!s.slots.length||s.slots.length>11||s.slots.some(slot=>!id(slot.resourceId)||slot.identityConflict)))throw Error('unresolved-identities');
    setPolicy(request);
@@ -725,7 +774,8 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
     plans.push({solutionId:solution.solutionId,name:solution.name,replacements:solution.replacements,lines,cost,reason,failure});
    }
    current(c.id);if(signature(c)!==initial)throw Error('squad-changed');const viable=plans.filter(p=>!p.reason).sort((a,b)=>a.cost-b.cost),best=viable[0];
-   if(best){prepared={...best,verifyOwnership,approvedPolicy:policy,clubOnly:request.clubOnly===true,token:String(++sequence)+'-'+now(),challengeId:String(c.id),createdAt:now(),budget:request.budget,cap:request.cap,signature:initial};}
+   if(owner!==persona())throw Error('account-unavailable');
+   if(best){prepared={...best,owner,verifyOwnership,approvedPolicy:policy,clubOnly:request.clubOnly===true,token:String(++sequence)+'-'+now(),challengeId:String(c.id),createdAt:now(),budget:request.budget,cap:request.cap,signature:initial};}
    return {status:best?'execution-ready':available.partial?.marketBlocked?'club-incomplete':'no-executable-solution',token:prepared?.token||null,challengeId:String(c.id),clubPlayers:available.length,clubComplete:!available.partial,clubRead:available.partial,selectedSlots:best?best.lines.map((line,slot)=>({slot,resourceId:line.resourceId,rating:line.item.rating,...(line.owned?{itemId:String(line.item.id)}:{})})):[],ownedItemIds:best?best.lines.filter(l=>l.owned).map(l=>String(l.item.id)):[],clubPolicy:policy?.settings||null,plans:plans.map(p=>({solutionId:p.solutionId,name:p.name,replacements:p.replacements,cost:p.cost,owned:p.lines.filter(l=>l.owned).length,missing:p.lines.filter(l=>!l.owned).length,reason:p.reason,failure:p.failure,cards:p.reason?[]:p.lines.map(({item,owned,price,resourceId})=>({name:String(item._staticData?.commonName||item._staticData?.name||item.commonName||item.name||resourceId).slice(0,100),rating:item.rating,owned,price:price??null,eaAverage:item.isTradeable?.()===false?0:item.getMarketAverage?.()||null})),purchases:p.lines.filter(l=>!l.owned).map(l=>({resourceId:l.resourceId,name:String(l.item._staticData?.commonName||l.item._staticData?.name||l.item.commonName||l.item.name||l.resourceId).slice(0,100),price:l.price}))})),selectedSolutionId:best?.solutionId||null};
   }catch(error){return {status:error.message,market:lastSearch,...(error.clubRead?{clubRead:error.clubRead}:{})};}finally{if(policy?.totw)policy=null;busy=false;stage='idle';}
  }
@@ -733,13 +783,34 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
   const response=error.diagnostics||{};
   const attempted=actual.map(p=>({itemId:String(p.id),resourceId:String(p.definitionId)}));
   const recovery={attempted,invalidItemIds:[],checked:false};
-  const status=Number(response.status);
-  if(!error.definitive||[401,403,429,458,459].includes(status)||status>=500)return recovery;
+  const codes=[response.status,response.errorCode,response.code].map(Number);
+  if(!error.definitive||[response.code,response.errorCode,response.reason].some(v=>/rate.?limit|too.?many|throttl|captcha|unauthori|forbidden|session.?expired/i.test(String(v)))||codes.some(n=>[401,403,429,458,459].includes(n)||n>=500)){
+   recovery.blocked=true;return recovery;
+  }
   try{
-   await pause(900);
+   await pause(1200);
+   if(plan.owner!==persona())throw Error('account-unavailable');
    current(c.id);
    if(signature(c)!==plan.signature)throw Error('squad-changed');
    const roster=await loadClub(c.id,true,attempted.map(x=>x.itemId));
+   const missing=attempted.filter(a=>!roster.some(p=>String(p.id)===a.itemId));
+   const verifiedAbsent=new Set();
+   if(roster.partial&&missing.length&&!roster.partial.rejection){
+    for(const a of missing){
+     const q=new runtime.UTSearchCriteriaDTO();
+     q.type=runtime.SearchType?.PLAYER??'player';q.defId=[Number(a.resourceId)];q.offset=0;q.count=100;
+     await pause(500);current(c.id);
+     if(plan.owner!==persona())throw Error('account-unavailable');
+     const reply=await observe(runtime.services.Club.search(q),'club');
+     current(c.id);
+     const data=reply.response||reply.data;
+     if(!Array.isArray(data?.items)||data.items.some(p=>p?.type!=='player'||!id(p.id)||String(p.definitionId)!==a.resourceId))continue;
+     const exact=data.items.find(p=>String(p.id)===a.itemId);
+     if(exact)roster.push(exact);
+     else if(data.retrievedAll===true||data.endOfList===true)verifiedAbsent.add(a.itemId);
+    }
+   }
+   if(plan.owner!==persona())throw Error('account-unavailable');
    await refreshProtection(policy,roster);
    current(c.id);
    if(signature(c)!==plan.signature)throw Error('squad-changed');
@@ -748,11 +819,13 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
    const invalid=[];
    for(const {itemId,resourceId} of attempted){
     const p=byId.get(itemId);
-    const reason=conflicts.has(itemId)?'ea-conflict':!p?(roster.partial?null:'missing'):
+    const reason=conflicts.has(itemId)?'ea-conflict':!p?(roster.partial&&!verifiedAbsent.has(itemId)?null:'missing'):
      String(p.definitionId)!==resourceId?'version-changed':!eligible(p,'club')?'not-eligible':null;
     if(reason)invalid.push({itemId,reason});
    }
-   Object.assign(recovery,{checked:true,scanned:roster.length,partial:!!roster.partial,invalid,invalidItemIds:invalid.map(x=>x.itemId)});
+   recovery.unverified=missing.filter(a=>!byId.has(a.itemId)&&!invalid.some(v=>v.itemId===a.itemId)).length;
+   recovery.canChangeSquad=!invalid.length&&!recovery.unverified&&!conflicts.size&&[400,409].includes(Number(response.status));
+   Object.assign(recovery,{checked:!roster.partial?.rejection,scanned:roster.length,partial:!!roster.partial,invalid,invalidItemIds:invalid.map(x=>x.itemId)});
   }catch(e){
    recovery.error=e.message;recovery.response=e.diagnostics||null;
   }
@@ -763,6 +836,7 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
   if(!plan||request?.token!==plan.token||now()-plan.createdAt>30000)return {status:'quote-expired'};
   busy=true;cancelled=false;policy=plan.approvedPolicy;spent=0;const purchases=[];let uncertain=false,saved=false,failure=null;
   try{
+   if(plan.owner!==persona())throw Error('account-unavailable');
    let c=current(plan.challengeId);if(signature(c)!==plan.signature)throw Error('squad-changed');if(!snapshot().capabilities.purchase&&plan.lines.some(l=>!l.owned))throw Error('ea-capability-unavailable');
    if(plan.cost&&coins()<plan.cost)throw Error('insufficient-funds');validate(c,plan.lines.map(l=>l.item));
    // For an owned-only plan, verify each exact live item before saving.
@@ -774,7 +848,7 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
    await refreshProtection(policy,freshClub);current(c.id);freshClub.sort((a,b)=>(policy?.rank(a)||0)-(policy?.rank(b)||0));if(plan.lines.some(l=>!eligible(l.item)))throw Error('club-policy-changed');
    const changed=plan.lines.filter(line=>line.owned&&!freshClub.some(p=>String(p.id)===String(line.item.id)&&String(p.definitionId)===line.resourceId&&eligible(p)));
    if(changed.length){
-    if(repeatChild&&!freshClub.partial)failure={stage:'verify-club',recheck:{checked:true,invalidItemIds:changed.map(line=>String(line.item.id))}};
+    if(repeatChild&&!freshClub.partial?.rejection)failure={stage:'verify-club',recheck:{checked:true,invalidItemIds:changed.map(line=>String(line.item.id))}};
     throw Error('club-item-changed');
    }
    for(const line of plan.lines){
@@ -787,18 +861,18 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
     const newlyOwned=freshClub.find(p=>eligible(p)&&String(p.definitionId)===line.resourceId&&!actual.some(a=>String(a.id)===String(p.id)));if(newlyOwned){actual.push(newlyOwned);continue;}
     stage='buying-player';const offers=await search(line.resourceId,Math.min(plan.cap,line.price,plan.budget-spent),c.id),item=offers.find(p=>p.rating===line.item.rating&&(!policy?.totw||isTotw(p)===isTotw(line.item)));if(!item)throw Error('quote-unavailable');const auction=item.getAuctionData(),price=auction.buyNowPrice;
     if(price>plan.cap||spent+price>plan.budget||price>coins()||auction.canBuy?.(coins())!==true)throw Error('purchase-limits');
-    current(c.id);failure={stage:'buying-player',resourceId:line.resourceId,itemId:String(item.id),rating:item.rating??null,price};uncertain=true;
+    current(c.id);if(plan.owner!==persona())throw Error('account-unavailable');failure={stage:'buying-player',resourceId:line.resourceId,itemId:String(item.id),rating:item.rating??null,price};uncertain=true;
     try{await observe(runtime.services.Item.bid(item,price),'purchase');}catch(error){if(error.definitive)uncertain=false;failure={...failure,response:error.diagnostics||null,definitiveRejection:error.definitive===true};throw error;}uncertain=false;failure=null;spent+=price;purchases.push({resourceId:line.resourceId,itemId:String(item.id),price,moved:false});
     stage='moving-to-club';await observe(runtime.services.Item.move(item,runtime.ItemPile.CLUB),'move');purchases.at(-1).moved=true;freshClub.push(item);actual.push(item);await pause(700);
    }
    c=current(plan.challengeId);if(signature(c)!==plan.signature)throw Error('squad-changed');stage='filling-squad';if(actual.some(p=>!eligible(p)))throw Error('club-policy-changed');validate(c,actual);const {before,planned}=layout(c,actual);
-   try{current(c.id);c.squad.removeAllItems();c.squad.setPlayers(planned,true);if(c.meetsRequirements()!==true)throw Error('ea-requirements-failed');await observe(runtime.services.SBC.saveChallenge(c),'save');saved=true;try{c.onDataChange?.notify?.({squad:c.squad});}catch{}}
+   try{current(c.id);if(plan.owner!==persona())throw Error('account-unavailable');c.squad.removeAllItems();c.squad.setPlayers(planned,true);if(c.meetsRequirements()!==true)throw Error('ea-requirements-failed');await observe(runtime.services.SBC.saveChallenge(c),'save');saved=true;try{c.onDataChange?.notify?.({squad:c.squad});}catch{}}
    catch(error){
     if(error.message==='save-rejected'||error.message==='save-timeout'){
      failure={stage:'save',challengeId:String(c.id),response:error.diagnostics||null,definitiveRejection:error.definitive===true};
     }
     if(!saved){c.squad.removeAllItems();c.squad.setPlayers(before,true);}
-    if(repeatChild&&failure?.stage==='save'&&failure.definitiveRejection)failure.recheck=await recheckSave(c,plan,actual,error);
+    if(failure?.stage==='save'&&failure.definitiveRejection)failure.recheck=await recheckSave(c,plan,actual,error);
     throw error;
    }
    return {status:'squad-saved',challengeId:String(c.id),spent,purchases,usedItemIds:actual.map(item=>String(item.id)),submitted:false};
@@ -862,7 +936,7 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
     const data=response.response||response.data;
     if(!Array.isArray(data?.items)){check.invalid=true;continue;}
     for(const p of data.items){
-     if(p?.type!=='player'||!id(p.id)||!id(p.definitionId)||known.has(String(p.id)))continue;
+     if(p?.type!=='player'||!id(p.id)||!id(p.definitionId)||p.concept===true||inventory?.confirmed?.has(String(p.id))||known.has(String(p.id)))continue;
      if(field==='clubId'?!linkedClub(p.teamId??p.clubId,value):String(p[field])!==value)continue;
      players.push(p);known.add(String(p.id));check.added++;
     }
@@ -977,9 +1051,10 @@ finish(error);}else finish(null,result);});}catch(error){finish(error);}});}
    }
    await refreshProtection(policy,players);current(c.id);const blocked=new Map(),byId=new Map(players.filter(p=>{const reason=eligibilityReason(p,'club');if(reason)blocked.set(p,reason);return !reason;}).map(p=>[String(p.id),p])),observedAt=new Date(now()).toISOString();let validated=0;
    stage='solving-live-club';
+   const rejected=repeatChild&&request.clubOnly&&Array.isArray(request.rejectedSquad)?new Set(request.rejectedSquad.map(String)):null;
    const records=[...byId.values()].map(p=>({totw:isTotw(p),itemId:String(p.id),resourceId:String(p.definitionId),assetId:id(p.assetId)||id(p.databaseId),positions:p.possiblePositions||p.basePossiblePositions||p.getBasePossiblePositions?.()||[],preferenceRank:policy?.rank(p)||0,rating:p.rating,clubId:p.teamId??p.clubId,nationId:p.nationId,leagueId:p.leagueId,game:27,itemType:'player',concept:false,loans:-1,protection:'unprotected',identitySource:'ea-club-model',observedAt}));
    const preferredClubIds=groupsNeeded.filter(g=>g.field==='clubId').flatMap(g=>g.ids);
-   const result=await solver.solve({requirements,records,preferredClubIds,requiredGroups:groupsNeeded,slotPositions:original(c).slots.filter((s,i)=>i<11&&s.isBrick?.()!==true&&s.isCustomBrick?.()!==true&&s.position).map(s=>s.position.typeId),now:now(),maxNodes:350000,maxMs:request.nativeRules?45000:15000,signal:{get aborted(){return cancelled;}},evaluateCandidate:request.nativeRules?cards=>{current(c.id);if(signature(c)!==initial)throw Error('squad-changed');validated++;try{const probe=validate(c,cards.map(card=>byId.get(card.itemId)),true);return {passed:probe.passed,rating:probe.rating,chemistry:probe.chemistry,failedRequirements:probe.failedRequirements};}catch(error){if(['positions-unavailable','duplicate-player'].includes(error.message))return {passed:false,rejection:error.message};throw error;}}:null,acceptCandidate:cards=>{
+   const result=await solver.solve({requirements,records,preferredClubIds,requiredGroups:groupsNeeded,slotPositions:original(c).slots.filter((s,i)=>i<11&&s.isBrick?.()!==true&&s.isCustomBrick?.()!==true&&s.position).map(s=>s.position.typeId),now:now(),maxNodes:350000,maxMs:request.nativeRules?45000:15000,signal:{get aborted(){return cancelled;}},evaluateCandidate:request.nativeRules?cards=>{current(c.id);if(signature(c)!==initial)throw Error('squad-changed');if(rejected&&cards.length===rejected.size&&cards.every(p=>rejected.has(String(p.itemId))))return {passed:false,rejection:'previously-rejected'};validated++;try{const probe=validate(c,cards.map(card=>byId.get(card.itemId)),true);return {passed:probe.passed,rating:probe.rating,chemistry:probe.chemistry,failedRequirements:probe.failedRequirements};}catch(error){if(['positions-unavailable','duplicate-player'].includes(error.message))return {passed:false,rejection:error.message};throw error;}}:null,acceptCandidate:cards=>{
     current(c.id);if(signature(c)!==initial)throw Error('squad-changed');validated++;
     try{validate(c,cards.map(card=>byId.get(card.itemId)));return true;}catch(error){if(['positions-unavailable','ea-requirements-failed','duplicate-player'].includes(error.message))return false;throw error;}
    }});
